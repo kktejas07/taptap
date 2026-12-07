@@ -1,0 +1,14 @@
+node_modules
+.git
+.gitignore
+.expo
+dist
+web-build
+.env
+.env.*
+!.env.example
+npm-debug.log*
+.DS_Store
+*.tsbuildinfo
+ios
+android
