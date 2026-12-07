@@ -1,0 +1,69 @@
+from typing import Annotated
+from pydantic import BaseModel, Field
+
+from .models import Merchant, Payment, Refund
+
+
+class TenantCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    type: str = Field(default="merchant", pattern="^(merchant|platform|internal)$")
+
+
+class MerchantCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    country: str = Field(min_length=2, max_length=2)
+    provider_account_id: str | None = None
+    terminal_location_id: str | None = None
+    referral_code: str | None = Field(default=None, max_length=12)
+
+
+class PaymentCreate(BaseModel):
+    merchant_id: str
+    amount_minor: int = Field(gt=0, description="Integer minor units, e.g. paise or cents")
+    currency: str = Field(min_length=3, max_length=3)
+    method: str = Field(default="card_tap", pattern="^(card_tap|upi_qr|upi_intent)$")
+    reference: str | None = Field(default=None, max_length=120)
+
+
+class RefundCreate(BaseModel):
+    payment_id: str
+    amount_minor: int | None = Field(default=None, gt=0, description="Omit for the full remaining amount")
+    reason: str | None = Field(default=None, max_length=200)
+
+
+class FeedbackCreate(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    tags: list[Annotated[str, Field(max_length=30)]] = Field(default_factory=list, max_length=6)
+    note: str | None = Field(default=None, max_length=280)
+
+
+class ReceiptEmail(BaseModel):
+    to: str = Field(min_length=5, max_length=254)
+
+
+class WebhookEndpointCreate(BaseModel):
+    url: str = Field(pattern="^https?://")
+
+
+class SimulateRequest(BaseModel):
+    outcome: str = Field(pattern="^(captured|declined|cancelled)$")
+
+
+def merchant_dict(m: Merchant) -> dict:
+    return {"id": m.id, "object": "merchant", "name": m.name, "country": m.country, "kyc_status": m.kyc_status,
+            "provider_account_id": m.provider_account_id, "terminal_location_id": m.terminal_location_id, "referral_code": m.referral_code}
+
+
+def payment_dict(p: Payment) -> dict:
+    return {
+        "id": p.id, "object": "payment", "merchant_id": p.merchant_id, "amount_minor": p.amount_minor,
+        "currency": p.currency, "method": p.method, "state": p.state, "provider": p.provider,
+        "reference": p.reference, "next_action": p.next_action, "client_token": p.client_token,
+        "failure_reason": p.failure_reason, "refunded_minor": p.refunded_minor,
+        "needs_review": p.needs_review, "created_at": p.created_at.isoformat(),
+    }
+
+
+def refund_dict(r: Refund) -> dict:
+    return {"id": r.id, "object": "refund", "payment_id": r.payment_id, "amount_minor": r.amount_minor,
+            "reason": r.reason, "state": r.state}

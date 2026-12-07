@@ -40,3 +40,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Python backend
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+backend/.env

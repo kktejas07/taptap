@@ -1,0 +1,152 @@
+"""Razorpay adapter for UPI QR (India).
+
+Flow: create a single-use, fixed-amount UPI QR code (POST /v1/payments/qr_codes, HTTP Basic auth with
+key_id:key_secret). The customer pays by scanning it; Razorpay sends `qr_code.credited` to our webhook.
+Refunds go to POST /v1/payments/{pay_id}/refund and need the Razorpay *payment* id, which we do not store, so
+we look it up from the QR code (GET /v1/payments/qr_codes/{qr_id}/payments) at refund time.
+Cancel closes the QR (POST /v1/payments/qr_codes/{qr_id}/close).
+
+Verified from Razorpay's docs: QR entity fields (type upi_qr, usage, fixed_amount, payment_amount in paise,
+close_by, notes), the refund endpoint and body (amount, speed, notes, receipt; receipt acts as an idempotency
+key; statuses pending/processed/failed), webhook signature = HMAC-SHA256 of the raw body with the webhook
+secret in X-Razorpay-Signature, and event id in x-razorpay-event-id.
+NOT verified (docs pages did not show them): the exact create/close/fetch-payments request and response
+shapes and the webhook payload layouts below. They follow Razorpay's public API from memory, so run the first
+test-mode payment before trusting them. Never run this with live keys until that passes in test mode.
+UPI intent links are not offered by the QR API, so only `upi_qr` is supported.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import time
+from typing import Mapping
+
+import httpx
+
+from .base import (
+    CreatePaymentInput,
+    NormalizedEvent,
+    ProviderError,
+    ProviderPayment,
+    ProviderRefund,
+    RefundInput,
+    WebhookVerificationError,
+)
+
+API = "https://api.razorpay.com"
+MIN_AMOUNT_PAISE = 100
+QR_LIFETIME_SECONDS = 15 * 60  # Razorpay needs close_by to be at least 2 minutes ahead
+REFUND_STATE = {"processed": "succeeded", "pending": "pending", "failed": "failed"}
+
+
+class RazorpayAdapter:
+    name = "razorpay"
+    methods = frozenset({"upi_qr"})
+
+    def __init__(self, key_id: str, key_secret: str, webhook_secret: str, api_base: str = API,
+                 client: httpx.Client | None = None):
+        self.key_id, self.key_secret, self.webhook_secret = key_id, key_secret, webhook_secret
+        self.api_base = api_base.rstrip("/")
+        self.client = client or httpx.Client(timeout=15)
+
+    @property
+    def is_live_key(self) -> bool:
+        return self.key_id.startswith("rzp_live_")
+
+    # ---- HTTP -------------------------------------------------------------------------------
+    def _request(self, method: str, path: str, merchant_account_id: str | None, payload: dict | None = None) -> dict:
+        headers = {}
+        if merchant_account_id:  # Razorpay Route / partner: act on behalf of a linked account
+            headers["X-Razorpay-Account"] = merchant_account_id
+        try:
+            resp = self.client.request(method, f"{self.api_base}{path}", json=payload,
+                                       auth=(self.key_id, self.key_secret), headers=headers)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"razorpay unreachable: {exc}") from exc
+        body = resp.json() if resp.content else {}
+        if resp.status_code >= 400:
+            err = (body.get("error") or {}) if isinstance(body, dict) else {}
+            raise ProviderError(f"razorpay {resp.status_code}: {err.get('description') or resp.text[:200]}")
+        return body
+
+    # ---- Adapter interface ------------------------------------------------------------------
+    def create_payment(self, data: CreatePaymentInput) -> ProviderPayment:
+        if data.method != "upi_qr":
+            raise ProviderError(f"razorpay does not support method {data.method}")
+        if data.currency.upper() != "INR":
+            raise ProviderError("razorpay UPI supports INR only")
+        if data.amount_minor < MIN_AMOUNT_PAISE:
+            raise ProviderError("razorpay minimum amount is 100 paise")
+        body = self._request("POST", "/v1/payments/qr_codes", data.merchant_account_id, {
+            "type": "upi_qr",
+            "name": "TapPay",
+            "usage": "single_use",
+            "fixed_amount": True,
+            "payment_amount": data.amount_minor,
+            "description": data.reference or data.payment_id,
+            "close_by": int(time.time()) + QR_LIFETIME_SECONDS,
+            "notes": {"payment_id": data.payment_id},
+        })
+        # image_content is the UPI string and only appears when Razorpay has enabled it for the account;
+        # image_url is always there, so the app can show the image when there is no string to render.
+        content = body.get("image_content")
+        action = {"type": "show_qr", "intent_url": content, "qr_data": content, "image_url": body.get("image_url")}
+        return ProviderPayment(body["id"], None, action)
+
+    def cancel(self, provider_ref: str, merchant_account_id: str | None) -> None:
+        if provider_ref:
+            self._request("POST", f"/v1/payments/qr_codes/{provider_ref}/close", merchant_account_id)
+
+    def refund(self, data: RefundInput) -> ProviderRefund:
+        if data.amount_minor < 1:
+            raise ProviderError("invalid refund amount")
+        pay_id = self._razorpay_payment_id(data.payment_provider_ref, data.merchant_account_id)
+        body = self._request("POST", f"/v1/payments/{pay_id}/refund", data.merchant_account_id, {
+            "amount": data.amount_minor,
+            "speed": "normal",
+            "receipt": data.refund_id,  # Razorpay treats a repeated receipt as a duplicate, so retries are safe
+            "notes": {"refund_id": data.refund_id, "payment_id": data.payment_id},
+        })
+        return ProviderRefund(body.get("id"), REFUND_STATE.get(body.get("status", "pending"), "pending"))
+
+    def _razorpay_payment_id(self, provider_ref: str, merchant_account_id: str | None) -> str:
+        if provider_ref.startswith("pay_"):
+            return provider_ref
+        body = self._request("GET", f"/v1/payments/qr_codes/{provider_ref}/payments", merchant_account_id)
+        for item in body.get("items", []):
+            if item.get("status") == "captured":
+                return item["id"]
+        raise ProviderError("razorpay: no captured payment found for this QR code")
+
+    def connection_token(self, merchant_account_id: str | None) -> str:
+        raise ProviderError("razorpay has no terminal connection tokens")
+
+    def parse_webhook(self, headers: Mapping[str, str], body: bytes) -> NormalizedEvent:
+        self._verify_signature(headers.get("x-razorpay-signature", ""), body)
+        event = json.loads(body)
+        name = event.get("event", "")
+        event_id = headers.get("x-razorpay-event-id") or f"{name}:{event.get('created_at')}"
+        payload = event.get("payload") or {}
+
+        if name == "qr_code.credited":
+            qr = (payload.get("qr_code") or {}).get("entity") or {}
+            pay = (payload.get("payment") or {}).get("entity") or {}
+            if pay.get("status") != "captured":
+                return NormalizedEvent(event_id, "ignored")
+            return NormalizedEvent(event_id, "payment.captured", payment_id=(qr.get("notes") or {}).get("payment_id"),
+                                   provider_ref=qr.get("id"))
+        if name in ("refund.processed", "refund.failed"):
+            ref = (payload.get("refund") or {}).get("entity") or {}
+            kind = "refund.succeeded" if name == "refund.processed" else "refund.failed"
+            return NormalizedEvent(event_id, kind, refund_id=ref.get("receipt") or (ref.get("notes") or {}).get("refund_id"),
+                                   refund_provider_ref=ref.get("id"))
+        return NormalizedEvent(event_id, "ignored")
+
+    def _verify_signature(self, signature: str, body: bytes) -> None:
+        if not self.webhook_secret:
+            raise WebhookVerificationError("razorpay webhook secret not configured")
+        expected = hmac.new(self.webhook_secret.encode(), body, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, signature.strip()):
+            raise WebhookVerificationError("razorpay webhook signature mismatch")
