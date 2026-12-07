@@ -51,6 +51,43 @@ class ApiKey(Base):
     merchant_id: Mapped[str | None] = mapped_column(ForeignKey("merchants.id"), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    label: Mapped[str | None] = mapped_column(String(80), nullable=True)  # e.g. the staff member's name
+    user_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)  # owner sessions
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class User(Base):
+    """A shop owner who signs in with a code sent to their email. One user owns one tenant."""
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("usr"))
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    pin_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)  # owner PIN, asked before refunds
+    notifications: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LoginCode(Base):
+    __tablename__ = "login_codes"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("lc"))
+    email: Mapped[str] = mapped_column(String(254), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JoinCode(Base):
+    """One-time code an owner shows so a staff phone can join the shop."""
+    __tablename__ = "join_codes"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("jc"))
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -67,6 +104,17 @@ class Merchant(Base):
     # Shared with other shop owners; a new merchant created with it is recorded as referred by this one
     referral_code: Mapped[str] = mapped_column(String(12), unique=True, default=lambda: "TAP" + uuid.uuid4().hex[:7].upper())
     referred_by_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    business_type: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    tax_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # Payout bank account. Only the holder, IFSC/routing code and last 4 digits are kept; the full number is
+    # never stored here. Real verification and payouts go through the payment provider's onboarding.
+    bank_holder: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    bank_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    bank_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    bank_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # submitted | verified
+    staff_charge_limit_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # None/active | closed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

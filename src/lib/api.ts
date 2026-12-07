@@ -15,6 +15,30 @@ export class ApiFailure extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
 
+export type Merchant = {
+  id: string; name: string; country: string; referral_code: string; business_type: string | null; address: string | null;
+  tax_id: string | null; bank: { holder: string; last4: string; code: string; status: string } | null;
+  staff_charge_limit_minor: number | null; status: string;
+};
+export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean> };
+export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null };
+export type Device = { id: string; label: string; added_at: string };
+export type Daily = { currency: string; data: { date: string; payments_captured: number; gross_minor: number; refunded_minor: number; net_minor: number }[] };
+
+/** Calls that need no session: sign-in codes and joining a shop. */
+export async function publicPost<T>(baseUrl: string, path: string, body: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(baseUrl.replace(/\/+$/, '') + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiFailure(res.status, data?.error?.code ?? 'error', data?.error?.message ?? `Request failed (${res.status})`);
+  return data as T;
+}
+export type SignedIn = { token: string; role: 'owner' | 'staff'; user?: User; merchant: Merchant | null };
+
 export class TapPayApi {
   constructor(private cfg: Config) {}
 
@@ -45,7 +69,23 @@ export class TapPayApi {
   listPayments = () => this.call<{ data: Payment[] }>(`/v1/payments?merchant_id=${this.cfg.merchantId}`).then((r) => r.data);
   connectionToken = () => this.call<{ secret: string; location_id: string | null }>(`/v1/terminal/connection_token?merchant_id=${this.cfg.merchantId}`, { method: 'POST' });
   summary = () => this.call<Summary>(`/v1/merchants/${this.cfg.merchantId}/summary`);
-  merchant = () => this.call<{ id: string; name: string; country: string; referral_code: string }>(`/v1/merchants/${this.cfg.merchantId}`);
+  private send = <T,>(method: string, path: string, body?: unknown) =>
+    this.call<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  merchant = () => this.call<Merchant>(`/v1/merchants/${this.cfg.merchantId}`);
+  me = () => this.call<Me>('/v1/me');
+  updateMe = (body: { name?: string; notifications?: Record<string, boolean> }) => this.send<User>('PATCH', '/v1/me', body);
+  setPin = (pin: string, currentPin?: string) => this.send<{ has_pin: boolean }>('POST', '/v1/me/pin', { pin, current_pin: currentPin });
+  deleteAccount = () => this.send<{ deleted: boolean }>('POST', '/v1/me/delete', { confirm: 'DELETE' });
+  logout = () => this.send<unknown>('POST', '/v1/auth/logout');
+  logoutAll = () => this.send<{ signed_out: number }>('POST', '/v1/auth/logout_all');
+  createMerchant = (body: Record<string, unknown>) => this.send<Merchant>('POST', '/v1/merchants', body);
+  updateMerchant = (body: Record<string, unknown>) => this.send<Merchant>('PATCH', `/v1/merchants/${this.cfg.merchantId}`, body);
+  joinCode = () => this.send<{ code: string; expires_in_seconds: number }>('POST', `/v1/merchants/${this.cfg.merchantId}/join_codes`);
+  devices = () => this.call<{ data: Device[] }>(`/v1/merchants/${this.cfg.merchantId}/devices`).then((r) => r.data);
+  revokeDevice = (id: string) => this.send<unknown>('POST', `/v1/devices/${id}/revoke`);
+  refund = (paymentId: string, amountMinor: number, reason?: string, pin?: string) =>
+    this.send<{ id: string; state: string }>('POST', '/v1/refunds', { payment_id: paymentId, amount_minor: amountMinor, reason, pin });
+  daily = (days = 7) => this.call<Daily>(`/v1/merchants/${this.cfg.merchantId}/daily?days=${days}`);
   receipt = (id: string) => this.call<Receipt>(`/v1/payments/${id}/receipt`);
   emailReceipt = (id: string, to: string) =>
     this.call<{ sent: boolean; remaining: number }>(`/v1/payments/${id}/receipt/email`, { method: 'POST', body: JSON.stringify({ to }) });

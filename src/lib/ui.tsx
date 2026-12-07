@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
 
 export const colors = { bg: '#F5F6FA', ink: '#0F1A3D', mute: '#55607A', brand: '#2447F9', accent: '#D81F2A', ok: '#0E7C55', bad: '#C62828', warn: '#8A5A00', line: '#DDE1EC', card: '#FFFFFF' };
 
@@ -23,3 +23,62 @@ const s = StyleSheet.create({
   ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.brand },
   btnText: { color: '#fff', fontSize: 17, fontWeight: '600' },
 });
+
+export const form = StyleSheet.create({
+  wrap: { padding: 20, gap: 14, backgroundColor: colors.bg, flexGrow: 1 },
+  h1: { fontSize: 30, fontWeight: '800', color: colors.ink, letterSpacing: -0.8 },
+  body: { fontSize: 16, color: colors.ink },
+  mute: { fontSize: 14, color: colors.mute },
+  err: { color: colors.bad, textAlign: 'center' },
+  ok: { color: colors.ok, textAlign: 'center', fontWeight: '700' },
+  card: { backgroundColor: colors.card, borderRadius: 22, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 18 },
+  label: { fontSize: 14, fontWeight: '700', color: colors.ink },
+  input: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#C5CBDC', borderRadius: 14, paddingHorizontal: 16, height: 54, fontSize: 17, color: colors.ink },
+  section: { fontSize: 13, fontWeight: '700', color: colors.mute, letterSpacing: 1, textTransform: 'uppercase' },
+});
+
+export function Field({ label, ...props }: { label: string } & TextInputProps) {
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={form.label}>{label}</Text>
+      <TextInput accessibilityLabel={label} placeholderTextColor="#8A93A8" autoCorrect={false} {...props} style={[form.input, props.style]} />
+    </View>
+  );
+}
+
+export function RowLink({ title, sub, onPress, last, danger }: { title: string; sub?: string; onPress: () => void; last?: boolean; danger?: boolean }) {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress}
+      style={[{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, minHeight: 58 }, !last && { borderBottomWidth: 1, borderBottomColor: colors.line }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontWeight: '700', fontSize: 17, color: danger ? '#8A1010' : colors.ink }}>{title}</Text>
+        {!!sub && <Text style={form.mute} numberOfLines={1}>{sub}</Text>}
+      </View>
+      <Text style={{ fontSize: 24, color: colors.mute }}>›</Text>
+    </Pressable>
+  );
+}
+
+export function Toggle({ title, sub, value, onChange, last }: { title: string; sub?: string; value: boolean; onChange: (v: boolean) => void; last?: boolean }) {
+  return (
+    <Pressable accessibilityRole="switch" accessibilityState={{ checked: value }} accessibilityLabel={title} onPress={() => onChange(!value)}
+      style={[{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, minHeight: 58 }, !last && { borderBottomWidth: 1, borderBottomColor: colors.line }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontWeight: '700', fontSize: 16, color: colors.ink }}>{title}</Text>
+        {!!sub && <Text style={{ fontSize: 13, color: colors.mute }}>{sub}</Text>}
+      </View>
+      <View style={{ width: 52, height: 32, borderRadius: 16, backgroundColor: value ? colors.brand : '#8A93A8', justifyContent: 'center' }}>
+        <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#fff', marginLeft: value ? 22 : 2 }} />
+      </View>
+    </Pressable>
+  );
+}
+
+export function KV({ label, value, last }: { label: string; value: string; last?: boolean }) {
+  return (
+    <View style={[{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 14 }, !last && { borderBottomWidth: 1, borderBottomColor: colors.line }]}>
+      <Text style={{ color: colors.mute, fontSize: 16 }}>{label}</Text>
+      <Text style={{ color: colors.ink, fontSize: 16, fontWeight: '700', flexShrink: 1, textAlign: 'right' }}>{value}</Text>
+    </View>
+  );
+}

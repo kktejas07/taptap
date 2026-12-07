@@ -1,7 +1,11 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-export type Config = { baseUrl: string; deviceToken: string; merchantId: string; country: string; currency: string };
+/** `deviceToken` holds the session key: an owner key after email sign-in, or a staff device key. */
+export type Config = {
+  baseUrl: string; deviceToken: string; merchantId: string; country: string; currency: string;
+  role?: 'owner' | 'staff'; email?: string;
+};
 const KEY = 'tappay.config';
 const WELCOMED = 'tappay.welcomed';
 

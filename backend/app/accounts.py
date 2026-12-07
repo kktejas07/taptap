@@ -1,0 +1,336 @@
+"""Owner accounts, staff phones and shop profile.
+
+Sign-in is passwordless: a 6-digit code is emailed (Postal) and exchanged for an owner session key.
+Staff phones join with a one-time code the owner shows them and get a device key (no refunds, one merchant).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+import time
+from collections import defaultdict, deque
+from datetime import datetime, time as dtime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import limits, mailer, service
+from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
+from .config import get_settings
+from .db import get_db
+from .errors import ApiError
+from .models import ApiKey, JoinCode, LoginCode, Merchant, Tenant, User, as_utc, utcnow
+from .schemas import merchant_dict
+
+router = APIRouter(prefix="/v1")
+
+CODE_TTL = timedelta(minutes=10)
+OWNER_SESSION_TTL = timedelta(days=30)
+STAFF_DEVICE_TTL = timedelta(days=30)
+MAX_CODE_ATTEMPTS = 5
+MAX_CODES_PER_HOUR = 5
+
+
+# ---- small in-memory rate limiter (per client address; one API instance) -------------------------
+_hits: dict[str, deque] = defaultdict(deque)
+
+
+def rate_limit(request: Request, bucket: str, limit: int, per_seconds: int) -> None:
+    key = f"{bucket}:{request.client.host if request.client else 'unknown'}"
+    now, q = time.monotonic(), _hits[key]
+    while q and now - q[0] > per_seconds:
+        q.popleft()
+    if len(q) >= limit:
+        raise ApiError(429, "too_many_requests", "Too many tries. Wait a minute and try again.")
+    q.append(now)
+
+
+def _digits(n: int) -> str:
+    return "".join(secrets.choice("0123456789") for _ in range(n))
+
+
+def _code_hash(scope: str, code: str) -> str:
+    return hashlib.sha256(f"{scope}:{code}".encode()).hexdigest()
+
+
+def _pin_hash(pin: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(8)
+    return salt + "$" + hashlib.pbkdf2_hmac("sha256", pin.encode(), salt.encode(), 120_000).hex()
+
+
+def pin_matches(stored: str, pin: str) -> bool:
+    salt = stored.split("$", 1)[0]
+    return hmac.compare_digest(stored, _pin_hash(pin, salt))
+
+
+def current_user(db: Session, p: Principal) -> User:
+    user = db.get(User, p.key.user_id) if p.key.user_id else None
+    if not p.is_owner or not user or user.deleted_at:
+        raise ApiError(403, "forbidden", "Sign in as the shop owner to do this")
+    return user
+
+
+def user_dict(u: User) -> dict:
+    return {"id": u.id, "email": u.email, "name": u.name, "has_pin": bool(u.pin_hash),
+            "notifications": u.notifications or DEFAULT_NOTIFICATIONS}
+
+
+DEFAULT_NOTIFICATIONS = {"payment_sound": True, "declined": True, "needs_review": True, "daily_summary": True, "news": False}
+
+
+# ---- Sign in ------------------------------------------------------------------------------------
+class AuthStart(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+
+
+class AuthVerify(AuthStart):
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+@router.post("/auth/start")
+def auth_start(body: AuthStart, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "auth_start", 10, 60)
+    email = body.email.strip().lower()
+    if not mailer.is_email(email):
+        raise ApiError(422, "invalid_email", "That email address does not look right")
+    recent = db.scalar(select(func.count(LoginCode.id)).where(
+        LoginCode.email == email, LoginCode.created_at > utcnow() - timedelta(hours=1))) or 0
+    if recent >= MAX_CODES_PER_HOUR:
+        raise ApiError(429, "too_many_codes", "Too many codes requested for this email. Try again in an hour.")
+    code = _digits(6)
+    settings = get_settings()
+    out: dict = {"sent": True, "expires_in_seconds": int(CODE_TTL.total_seconds())}
+    if settings.auth_dev_codes:
+        out["dev_code"] = code  # test servers only: lets the app be tried without a mail server
+    else:
+        try:
+            mailer.send_email(
+                email, "Your Tap Tap sign-in code",
+                f"Your Tap Tap sign-in code is {code}. It works for 10 minutes.\n\n"
+                "Tap Tap staff will never ask you for this code. If you did not ask for it, ignore this email.",
+                f'<div style="font-family:Roboto,Arial,sans-serif;color:#0F1A3D"><p>Your Tap Tap sign-in code is</p>'
+                f'<p style="font-size:36px;font-weight:900;letter-spacing:6px;margin:8px 0">{code}</p>'
+                f'<p>It works for 10 minutes. Tap Tap staff will never ask you for this code.</p></div>')
+        except mailer.MailError as exc:
+            status = 503 if exc.code == "email_not_configured" else 502
+            raise ApiError(status, exc.code, "We could not send the sign-in email. Try again shortly.") from exc
+    db.add(LoginCode(email=email, code_hash=_code_hash(email, code), expires_at=utcnow() + CODE_TTL))
+    db.commit()
+    return out
+
+
+@router.post("/auth/verify")
+def auth_verify(body: AuthVerify, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "auth_verify", 20, 60)
+    email = body.email.strip().lower()
+    row = db.scalar(select(LoginCode).where(LoginCode.email == email, LoginCode.used.is_(False))
+                    .order_by(LoginCode.created_at.desc()).limit(1))
+    bad = ApiError(401, "invalid_code", "That code is wrong or has expired. Ask for a new one.")
+    if not row or as_utc(row.expires_at) < utcnow() or row.attempts >= MAX_CODE_ATTEMPTS:
+        raise bad
+    row.attempts += 1
+    if not hmac.compare_digest(row.code_hash, _code_hash(email, body.code)):
+        db.commit()
+        raise bad
+    row.used = True
+    user = db.scalar(select(User).where(User.email == email))
+    if not user:
+        tenant = Tenant(name=email[:120], type="merchant")
+        db.add(tenant)
+        db.flush()
+        user = User(email=email, tenant_id=tenant.id)
+        db.add(user)
+        db.flush()
+    token = issue_key(db, user.tenant_id, scope="owner", ttl=OWNER_SESSION_TTL, user_id=user.id)
+    db.commit()
+    merchants = db.scalars(select(Merchant).where(Merchant.tenant_id == user.tenant_id).order_by(Merchant.created_at)).all()
+    live = [m for m in merchants if m.status != "closed"]
+    return {"token": token, "role": "owner", "user": user_dict(user),
+            "merchant": merchant_dict(live[0]) if live else None}
+
+
+@router.post("/auth/logout")
+def auth_logout(p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    p.key.revoked = True
+    db.commit()
+    return {"signed_out": True}
+
+
+@router.post("/auth/logout_all")
+def auth_logout_all(p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    """Owner only: sign out every owner session and staff phone of this shop."""
+    current_user(db, p)
+    keys = db.scalars(select(ApiKey).where(ApiKey.tenant_id == p.tenant.id, ApiKey.scope.in_(("owner", "device")),
+                                           ApiKey.revoked.is_(False))).all()
+    for k in keys:
+        k.revoked = True
+    db.commit()
+    return {"signed_out": len(keys)}
+
+
+# ---- Owner profile ------------------------------------------------------------------------------
+class MeUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    notifications: dict[str, bool] | None = None
+
+
+class PinSet(BaseModel):
+    pin: str = Field(pattern=r"^\d{4,6}$")
+    current_pin: str | None = None
+
+
+class DeleteAccount(BaseModel):
+    confirm: str
+
+
+@router.get("/me")
+def me(p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    if p.is_device:
+        m = db.get(Merchant, p.key.merchant_id)
+        return {"role": "staff", "label": p.key.label, "merchant": merchant_dict(m) if m else None}
+    user = current_user(db, p)
+    merchants = db.scalars(select(Merchant).where(Merchant.tenant_id == p.tenant.id).order_by(Merchant.created_at)).all()
+    live = [m for m in merchants if m.status != "closed"]
+    return {"role": "owner", "user": user_dict(user), "merchant": merchant_dict(live[0]) if live else None}
+
+
+@router.patch("/me")
+def me_update(body: MeUpdate, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    user = current_user(db, p)
+    if body.name is not None:
+        user.name = body.name.strip() or None
+    if body.notifications is not None:
+        merged = dict(user.notifications or DEFAULT_NOTIFICATIONS)
+        merged.update({k: v for k, v in body.notifications.items() if k in DEFAULT_NOTIFICATIONS})
+        user.notifications = merged
+    db.commit()
+    return user_dict(user)
+
+
+@router.post("/me/pin")
+def me_pin(body: PinSet, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    user = current_user(db, p)
+    if user.pin_hash and not (body.current_pin and pin_matches(user.pin_hash, body.current_pin)):
+        raise ApiError(403, "wrong_pin", "The current PIN is wrong")
+    user.pin_hash = _pin_hash(body.pin)
+    db.commit()
+    return {"has_pin": True}
+
+
+@router.post("/me/delete")
+def me_delete(body: DeleteAccount, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    """Close the shop and remove the owner's personal details. Payment records are kept (legal record)."""
+    user = current_user(db, p)
+    if body.confirm != "DELETE":
+        raise ApiError(422, "confirm_required", 'Type DELETE to confirm')
+    for m in db.scalars(select(Merchant).where(Merchant.tenant_id == p.tenant.id)).all():
+        m.status = "closed"
+        m.address = m.tax_id = m.bank_holder = m.bank_last4 = m.bank_code = m.bank_status = None
+    for k in db.scalars(select(ApiKey).where(ApiKey.tenant_id == p.tenant.id)).all():
+        k.revoked = True
+    user.email, user.name, user.pin_hash, user.notifications = f"deleted+{user.id}@deleted.invalid", None, None, None
+    user.deleted_at = utcnow()
+    db.commit()
+    return {"deleted": True}
+
+
+# ---- Shop profile -------------------------------------------------------------------------------
+class Bank(BaseModel):
+    holder: str = Field(min_length=2, max_length=120)
+    account_number: str = Field(pattern=r"^\d{6,20}$")
+    code: str = Field(min_length=4, max_length=20, description="IFSC in India, routing number in the US")
+
+
+class MerchantUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    business_type: str | None = Field(default=None, max_length=60)
+    address: str | None = Field(default=None, max_length=300)
+    tax_id: str | None = Field(default=None, max_length=40)
+    staff_charge_limit_minor: int | None = Field(default=None, ge=0, description="0 removes the limit")
+    bank: Bank | None = None
+
+
+@router.patch("/merchants/{merchant_id}")
+def merchant_update(merchant_id: str, body: MerchantUpdate, p: Principal = Depends(require_secret), db: Session = Depends(get_db)):
+    m = merchant_for(db, p, merchant_id)
+    for field in ("name", "business_type", "address", "tax_id"):
+        value = getattr(body, field)
+        if value is not None:
+            setattr(m, field, value.strip() or None if field != "name" else value.strip())
+    if body.staff_charge_limit_minor is not None:
+        m.staff_charge_limit_minor = body.staff_charge_limit_minor or None
+    if body.bank:
+        # Only what is needed to show "account ending 4821"; the full number is not stored.
+        m.bank_holder, m.bank_last4 = body.bank.holder.strip(), body.bank.account_number[-4:]
+        m.bank_code, m.bank_status = body.bank.code.strip().upper(), "submitted"
+    db.commit()
+    return merchant_dict(m)
+
+
+# ---- Staff phones -------------------------------------------------------------------------------
+class JoinRequest(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+    name: str = Field(min_length=1, max_length=80)
+
+
+@router.post("/merchants/{merchant_id}/join_codes", status_code=201)
+def create_join_code(merchant_id: str, p: Principal = Depends(require_secret), db: Session = Depends(get_db)):
+    m = merchant_for(db, p, merchant_id)
+    code = _digits(6)
+    db.add(JoinCode(merchant_id=m.id, code_hash=_code_hash("join", code), expires_at=utcnow() + CODE_TTL))
+    db.commit()
+    return {"code": code, "expires_in_seconds": int(CODE_TTL.total_seconds())}
+
+
+@router.post("/join")
+def join_shop(body: JoinRequest, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "join", 10, 60)  # 6 digits: keep guessing slow
+    row = db.scalar(select(JoinCode).where(JoinCode.code_hash == _code_hash("join", body.code), JoinCode.used.is_(False))
+                    .order_by(JoinCode.created_at.desc()).limit(1))
+    if not row or as_utc(row.expires_at) < utcnow():
+        raise ApiError(401, "invalid_code", "That code is wrong or has expired. Ask the owner for a new one.")
+    m = db.get(Merchant, row.merchant_id)
+    if not m or m.status == "closed":
+        raise ApiError(401, "invalid_code", "That code is wrong or has expired. Ask the owner for a new one.")
+    row.used = True
+    token = issue_key(db, m.tenant_id, scope="device", merchant_id=m.id, ttl=STAFF_DEVICE_TTL, label=body.name.strip())
+    db.commit()
+    return {"token": token, "role": "staff", "merchant": merchant_dict(m)}
+
+
+@router.get("/merchants/{merchant_id}/devices")
+def list_devices(merchant_id: str, p: Principal = Depends(require_secret), db: Session = Depends(get_db)):
+    m = merchant_for(db, p, merchant_id)
+    keys = db.scalars(select(ApiKey).where(ApiKey.merchant_id == m.id, ApiKey.scope == "device", ApiKey.revoked.is_(False))
+                      .order_by(ApiKey.created_at.desc())).all()
+    live = [k for k in keys if not k.expires_at or as_utc(k.expires_at) > utcnow()]
+    return {"data": [{"id": k.id, "label": k.label or "Phone", "added_at": k.created_at.isoformat()} for k in live]}
+
+
+@router.post("/devices/{key_id}/revoke")
+def revoke_device(key_id: str, p: Principal = Depends(require_secret), db: Session = Depends(get_db)):
+    key = db.get(ApiKey, key_id)
+    if not key or key.tenant_id != p.tenant.id or key.scope != "device":
+        raise ApiError(404, "not_found", "Phone not found")
+    key.revoked = True
+    db.commit()
+    return {"revoked": True}
+
+
+# ---- Sales by day -------------------------------------------------------------------------------
+@router.get("/merchants/{merchant_id}/daily")
+def daily_totals(merchant_id: str, days: int = Query(default=7, ge=1, le=31), p: Principal = Depends(require_principal),
+                 db: Session = Depends(get_db)):
+    """Totals for the last N UTC days, newest first. Payout dates come from the payment provider, not from here."""
+    merchant_for(db, p, merchant_id)
+    today = datetime.now(timezone.utc).date()
+    out = []
+    for i in range(days):
+        start = datetime.combine(today - timedelta(days=i), dtime.min, tzinfo=timezone.utc)
+        s = service.daily_summary(db, merchant_id, start, start + timedelta(days=1))
+        out.append({k: s[k] for k in ("date", "payments_captured", "gross_minor", "refunded_minor", "net_minor")})
+    currency = limits.get_country(db.get(Merchant, merchant_id).country).currency
+    return {"currency": currency, "data": out}

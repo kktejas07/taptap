@@ -16,7 +16,7 @@ const PAID = new Set(['captured', 'refunded', 'partially_refunded']);
 
 export default function PaymentScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { api } = useSession();
+  const { api, isOwner } = useSession();
   const [p, setP] = useState<Payment | null>(null);
   const [note, setNote] = useState('');
   const [offline, setOffline] = useState(false);
@@ -95,6 +95,7 @@ export default function PaymentScreen() {
             <Button title="New charge" onPress={home} style={{ backgroundColor: '#fff' }} textColor={colors.ink} />
             <Button title="Send receipt" kind="ghost" onDark onPress={() => router.push({ pathname: '/receipt/[id]', params: { id } })} />
             <Button title="Show thank-you to customer" kind="ghost" onDark onPress={() => router.push({ pathname: '/thanks/[id]', params: { id } })} />
+            {isOwner && p.refunded_minor < p.amount_minor && <Button title="Refund" kind="ghost" onDark onPress={() => router.push({ pathname: '/refund/[id]', params: { id } })} />}
           </View>
         </ScrollView>
       </SafeAreaView>

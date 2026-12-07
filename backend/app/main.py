@@ -12,10 +12,10 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import ledger, limits, mailer, service, webhooks_out
+from . import accounts, ledger, limits, mailer, service, webhooks_out
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
-from .db import SessionLocal, engine, get_db
+from .db import SessionLocal, engine, ensure_columns, get_db
 from .errors import ApiError
 from sqlalchemy import func
 
@@ -57,7 +57,8 @@ async def lifespan(_: FastAPI):
     settings = get_settings()
     if not settings.database_url.startswith("sqlite") and settings.admin_token == "dev-admin-token":
         raise RuntimeError("Set TAPPAY_ADMIN_TOKEN to a long random value before running against a real database")
-    Base.metadata.create_all(engine)  # creates missing tables only; use Alembic migrations to change existing ones
+    Base.metadata.create_all(engine)  # creates missing tables
+    ensure_columns(engine, Base.metadata)  # adds new nullable columns to existing tables
     task = asyncio.create_task(_webhook_worker()) if get_settings().run_webhook_worker else None
     yield
     if task:
@@ -69,8 +70,11 @@ app = FastAPI(title="Tap-to-Pay Platform API", version="0.1.0", lifespan=lifespa
 
 _origins = [o.strip() for o in get_settings().cors_origin.split(",") if o.strip()]
 if _origins:
-    app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["GET", "POST"],
+    app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["GET", "POST", "PATCH"],
                        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"])
+
+
+app.include_router(accounts.router)
 
 
 @app.exception_handler(ApiError)
@@ -108,7 +112,8 @@ def create_merchant(body: MerchantCreate, p: Principal = Depends(require_secret)
         if not referrer:
             raise ApiError(422, "invalid_referral_code", "That referral code does not exist")
     m = Merchant(tenant_id=p.tenant.id, name=body.name, country=country, provider_account_id=body.provider_account_id,
-                 terminal_location_id=body.terminal_location_id, referred_by_id=referrer.id if referrer else None)
+                 terminal_location_id=body.terminal_location_id, referred_by_id=referrer.id if referrer else None,
+                 business_type=body.business_type, address=body.address, tax_id=body.tax_id)
     db.add(m)
     db.commit()
     return merchant_dict(m)
@@ -194,6 +199,11 @@ def create_payment(body: PaymentCreate, background: BackgroundTasks,
                    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=80),
                    p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
     merchant = merchant_for(db, p, body.merchant_id)
+    if merchant.status == "closed":
+        raise ApiError(403, "shop_closed", "This shop's account is closed")
+    limit = merchant.staff_charge_limit_minor
+    if p.is_device and limit and body.amount_minor > limit:
+        raise ApiError(403, "over_staff_limit", "This amount is above the limit the owner set for staff phones")
     payment, created = service.create_payment(
         db, merchant, amount_minor=body.amount_minor, currency=body.currency, method=body.method,
         reference=body.reference, idempotency_key=idempotency_key)
@@ -322,6 +332,10 @@ def cancel_payment(payment_id: str, background: BackgroundTasks, p: Principal = 
 @app.post("/v1/refunds", status_code=201)
 def create_refund(body: RefundCreate, background: BackgroundTasks, p: Principal = Depends(require_secret),
                   db: Session = Depends(get_db)):
+    if p.is_owner:
+        user = accounts.current_user(db, p)
+        if user.pin_hash and not (body.pin and accounts.pin_matches(user.pin_hash, body.pin)):
+            raise ApiError(403, "wrong_pin", "Enter your owner PIN to refund")
     refund = service.create_refund(db, _owned_payment(db, p, body.payment_id), body.amount_minor, body.reason)
     background.add_task(_deliver_now)
     return refund_dict(refund)

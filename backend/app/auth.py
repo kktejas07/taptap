@@ -1,6 +1,8 @@
 """API keys. Raw keys are shown once; only SHA-256 hashes are stored.
 
   secret scope  server-to-server, full access to the tenant's merchants
+  owner scope   a signed-in shop owner (email code). Same reach as a secret key inside their own tenant, but it
+                expires and can be signed out.
   device scope  bound to one merchant, expires, can only create/read/cancel payments and fetch
                 terminal connection tokens. This is what a phone holds.
 """
@@ -25,10 +27,12 @@ def hash_key(raw: str) -> str:
 
 
 def issue_key(db: Session, tenant_id: str, scope: str = "secret", mode: str = "test",
-              merchant_id: str | None = None, ttl: timedelta | None = None) -> str:
-    raw = f"{'sk' if scope == 'secret' else 'dk'}_{mode}_{secrets.token_urlsafe(32)}"
+              merchant_id: str | None = None, ttl: timedelta | None = None, label: str | None = None,
+              user_id: str | None = None) -> str:
+    prefix = {"secret": "sk", "device": "dk", "owner": "ok"}[scope]
+    raw = f"{prefix}_{mode}_{secrets.token_urlsafe(32)}"
     db.add(ApiKey(tenant_id=tenant_id, key_hash=hash_key(raw), scope=scope, mode=mode, merchant_id=merchant_id,
-                  expires_at=utcnow() + ttl if ttl else None))
+                  expires_at=utcnow() + ttl if ttl else None, label=label, user_id=user_id))
     return raw
 
 
@@ -40,6 +44,10 @@ class Principal:
     @property
     def is_device(self) -> bool:
         return self.key.scope == "device"
+
+    @property
+    def is_owner(self) -> bool:
+        return self.key.scope == "owner"
 
 
 def require_principal(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> Principal:

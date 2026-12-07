@@ -21,10 +21,10 @@ const RULES: [boolean, string, string][] = [
 export default function Welcome() {
   const [i, setI] = useState(0);
   const [checked, setChecked] = useState(false);
-  useEffect(() => { hasSeenWelcome().then((seen) => (seen ? router.replace('/setup') : setChecked(true))); }, []);
+  useEffect(() => { hasSeenWelcome().then((seen) => (seen ? router.replace('/sign-in') : setChecked(true))); }, []);
   if (!checked) return null;
 
-  const finish = async () => { await markWelcomeSeen(); router.replace('/setup'); };
+  const finish = async () => { await markWelcomeSeen(); router.replace('/sign-in'); };
   const slide = SLIDES[i];
   return (
     <SafeAreaView style={s.wrap}>
