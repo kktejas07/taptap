@@ -1,0 +1,50 @@
+from functools import lru_cache
+
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="TAPPAY_", env_file=".env", extra="ignore")
+
+    # Hosting platforms usually provide DATABASE_URL and CORS_ORIGIN without a prefix, so both spellings work.
+    database_url: str = Field(default="sqlite:///./tappay.db", validation_alias=AliasChoices("TAPPAY_DATABASE_URL", "DATABASE_URL"))
+    # Web origins allowed to call the API from a browser, comma separated. Empty = no browser access.
+    cors_origin: str = Field(default="", validation_alias=AliasChoices("TAPPAY_CORS_ORIGIN", "CORS_ORIGIN"))
+    admin_token: str = "dev-admin-token"
+    # "mock": every country and method routes to the mock adapter (local dev, app testing)
+    # "live": routes to Stripe / PhonePe by country and method
+    provider_mode: str = "mock"
+    platform_fee_bps: int = 0
+    # Postal mail server for receipts. Keep the key in the environment or .env, never in code.
+    postal_url: str = ""
+    postal_api_key: str = ""
+    postal_from: str = ""       # e.g. receipts@yourdomain.com, on a domain verified in Postal
+    postal_from_name: str = "Tap Tap"
+    public_base_url: str = ""  # e.g. https://pay.example.com; used in receipt links. Empty = the request host
+    payment_expiry_minutes: int = 20  # unpaid payments older than this are cancelled by the sweeper
+    run_webhook_worker: bool = True
+
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    stripe_api_base: str = "https://api.stripe.com"
+
+    # Extra countries to send card_tap to Stripe, comma separated (e.g. "IN,AE") once Stripe enables
+    # Terminal / Tap to Pay for that account. Empty by default because availability is not confirmed.
+    stripe_extra_tap_countries: str = ""
+    # Which gateway serves UPI in India: razorpay | phonepe
+    india_upi_provider: str = "razorpay"
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
+    phonepe_env: str = "sandbox"  # sandbox | production
+    phonepe_client_id: str = ""
+    phonepe_client_version: str = ""
+    phonepe_client_secret: str = ""
+    phonepe_webhook_username: str = ""
+    phonepe_webhook_password: str = ""
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

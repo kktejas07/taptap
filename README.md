@@ -1,112 +1,79 @@
-# TapTap
+# Tap Tap
 
-A small Expo + React Native starter that is ready to talk to a backend hosted on your VPS with
-[Dokploy](https://dokploy.com). It runs on iOS, Android, and the web from one codebase.
+Take card taps and UPI payments on a phone, with no card machine.
 
-The home screen has a tap counter and a **Backend status** card that calls
-`GET {EXPO_PUBLIC_API_URL}/health` with an 8-second timeout, so you can confirm the connection
-from a real device or browser.
+| Folder | What it is |
+| --- | --- |
+| `src/`, `assets/`, `app.json` | Merchant app (Expo + React Native, Expo Router). Runs on Android, iOS and the web. |
+| `backend/` | Payments API (FastAPI, SQLAlchemy). SQLite for local work, PostgreSQL in production. |
+| `Dockerfile`, `nginx.conf` | Web build of the app, served by nginx. |
+| `backend/Dockerfile` | The API container. |
 
-## Requirements
-
-- Node.js 20+ (Node 22 recommended)
-- npm
-- Expo Go on a phone, or an iOS/Android simulator
-- Optional: Docker (for the web build)
-
-## Local development
+## Run locally
 
 ```bash
+# API (mock provider, no keys needed)
+cd backend
+pip install -r requirements.txt
+python3 -m pytest                      # 31 tests
+uvicorn app.main:app --port 3000       # http://localhost:3000/docs
+python3 scripts/bootstrap.py --url http://localhost:3000 --admin-token dev-admin-token
+
+# App
+cd ..
 npm install
-cp .env.example .env      # then edit EXPO_PUBLIC_API_URL
-npm start                 # scan the QR code or press i / a / w
+cp .env.example .env                   # set EXPO_PUBLIC_API_URL
+npm start                              # press w for web, or scan the QR in Expo Go
 ```
 
-`EXPO_PUBLIC_API_URL` is read at build time, so reload the app after changing `.env`
-(or restart with `npx expo start --clear`).
+The bootstrap script prints a device token and merchant id. Enter them on the app's Connect screen.
+In mock mode, `POST /v1/dev/payments/{id}/simulate {"outcome":"captured"}` plays the provider.
 
-| Target            | Use this API URL                       |
-| ----------------- | -------------------------------------- |
-| Web / iOS sim     | `http://localhost:3000`                |
-| Android emulator  | `http://10.0.2.2:3000`                 |
-| Physical device   | `http://<your-computer-LAN-IP>:3000`   |
-| Production        | `https://api.yourdomain.com`           |
+## Deploy on Dokploy
 
-Use HTTPS for production builds: iOS App Transport Security and Android's network security
-config can block plain HTTP. For the web build, your backend must allow the web origin via CORS.
+Create two applications from this repository.
 
-## Connecting to your Dokploy backend
+**1. API** — build type Dockerfile, Dockerfile path `backend/Dockerfile`, build context `backend`, port **3000**.
+Environment (set these in Dokploy, never in the repository):
 
-1. In Dokploy, deploy your API and Postgres as usual and note the public HTTPS URL.
-2. Make sure the API exposes `GET /health` (any `2xx` response works).
-3. Allow the app origins in your API's CORS settings if you also use the web build.
-4. Put the URL in `.env` for local development:
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | Port to listen on (3000). |
+| `DATABASE_URL` | PostgreSQL URL from the Dokploy database. `postgresql://` URLs work as they are. |
+| `CORS_ORIGIN` | Web origin allowed to call the API, e.g. the web app's HTTPS address. Comma separated for several. |
+| `TAPPAY_ADMIN_TOKEN` | Long random value. **Required**: the API refuses to start on PostgreSQL with the default. |
+| `TAPPAY_PUBLIC_BASE_URL` | Public HTTPS address of the API, used in receipt links. |
+| `TAPPAY_PROVIDER_MODE` | `mock` (default) or `live`. |
+| `TAPPAY_RAZORPAY_KEY_ID`, `TAPPAY_RAZORPAY_KEY_SECRET`, `TAPPAY_RAZORPAY_WEBHOOK_SECRET` | UPI in India. Use `rzp_test_` keys first. |
+| `TAPPAY_STRIPE_SECRET_KEY`, `TAPPAY_STRIPE_WEBHOOK_SECRET` | Card tap through Stripe Terminal. |
+| `TAPPAY_POSTAL_URL`, `TAPPAY_POSTAL_API_KEY`, `TAPPAY_POSTAL_FROM` | Postal mail server for emailed receipts. |
 
-   ```bash
-   EXPO_PUBLIC_API_URL=https://api.yourdomain.com
-   ```
+Tables are created on first start. Run one instance only: the unpaid-payment sweeper and webhook sender run inside the process.
+Health check: `GET /health`.
 
-5. For cloud builds, set `EXPO_PUBLIC_API_URL` in the Expo dashboard or with EAS:
+**2. Web app** — build type Dockerfile, root `Dockerfile`, port **80**, build argument
+`EXPO_PUBLIC_API_URL=https://<your API address>`.
 
-   ```bash
-   npx eas-cli@latest env:create --name EXPO_PUBLIC_API_URL \
-     --value https://api.yourdomain.com --environment production
-   ```
+Provider webhooks: point Razorpay at `/v1/providers/razorpay/webhook` and Stripe at `/v1/providers/stripe/webhook`.
 
-Only `EXPO_PUBLIC_` variables are exposed to the app bundle. Never put secrets in them.
-
-## Build the mobile app with EAS
+## Native builds
 
 ```bash
-npx eas-cli@latest login
-npx eas-cli@latest build:configure   # first run only; sets bundle IDs
 npx eas-cli@latest build --platform android
-npx eas-cli@latest build --platform ios
 ```
 
-`eas.json` includes `preview` (internal distribution) and `production` profiles.
+Card tap needs a native build (not Expo Go), a Stripe account with Terminal, and an NFC phone.
+The web build stores the device token in the browser's local storage; phones use the OS keystore.
 
-## Web build and Docker (optional)
+## What has been verified
 
-The web version can be deployed as a container on Dokploy:
+- Backend: 31 automated tests, run on SQLite and on PostgreSQL 16.
+- Web app: a full sale in a headless browser against the API in mock mode (welcome, connect, charge, UPI QR, paid, receipt, thank-you, feedback).
+- App: TypeScript check, lint, Android and web bundles.
 
-```bash
-docker build --build-arg EXPO_PUBLIC_API_URL=https://api.yourdomain.com -t taptap-web .
-docker run --rm -p 8080:80 taptap-web
-# open http://localhost:8080
-```
+Not verified: real Razorpay, PhonePe, Stripe or Postal calls (tested against mocked HTTP only), the app on a physical phone, and card tap.
 
-In Dokploy: create an application, connect this repository, choose the **Dockerfile** build
-type, expose port **80**, and set `EXPO_PUBLIC_API_URL` as a build argument. The container
-serves the single-page app with a `/health` endpoint for health checks.
+## Before taking real money
 
-## Scripts
-
-| Command                 | Description                        |
-| ----------------------- | ---------------------------------- |
-| `npm start`             | Start the Expo dev server          |
-| `npm run ios`           | Start on the iOS simulator         |
-| `npm run android`       | Start on an Android emulator       |
-| `npm run web`           | Start in the browser               |
-| `npm run typecheck`     | Run TypeScript checks              |
-| `npm run export:web`    | Produce a production web build in `dist/` |
-
-## Project structure
-
-```text
-App.tsx            Home screen and backend health check
-app.json           Expo app config (name, slug, scheme, web output)
-eas.json           EAS build profiles
-Dockerfile         Optional web image (Expo export + nginx)
-nginx.conf         SPA routing and caching for the web image
-.env.example       API URL template
-```
-
-## Troubleshooting
-
-- **Unavailable on a physical device** — `localhost` points at the phone. Use your computer's
-  LAN IP (`ipconfig getifaddr en0` on macOS) or the public HTTPS URL.
-- **Works in the emulator but not a release build** — use HTTPS; Android release builds and
-  iOS block cleartext HTTP by default.
-- **Web build shows a CORS error** — add the web origin to your API's allowed origins.
-- **Environment change not applied** — reload the app or run `npx expo start --clear`.
+Add database migrations (Alembic), rate limiting, backups, and sandbox tests for each provider.
+Sign-in, bank onboarding, in-app refunds, payouts and push notifications are designed but not built.
