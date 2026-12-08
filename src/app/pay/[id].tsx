@@ -86,7 +86,7 @@ export default function PaymentScreen() {
             <Text style={s.amountLight}>{amount}</Text>
           </View>
           <View style={s.darkCard}>
-            <Row label="Method" value={p.method === 'card_tap' ? 'Card tap' : 'UPI'} />
+            <Row label="Method" value={p.method === 'card_tap' ? 'Card tap' : p.method === 'taptap' ? 'Tap Tap' : 'UPI'} />
             <Row label="Date" value={p.created_at ? new Date(p.created_at).toLocaleString() : ''} />
             <Row label="Reference" value={`…${p.id.slice(-8)}`} />
             <Row label="Refunded" value={formatMinor(p.refunded_minor, p.currency)} last />
@@ -137,6 +137,14 @@ export default function PaymentScreen() {
           <Text style={s.qrTitle}>Scan with any UPI app</Text>
           <Text style={s.mute}>{offline ? 'No internet. Checking again…' : 'Waiting for the customer…'}</Text>
           {!!action.intent_url && <Button title="Open in UPI app" kind="ghost" onPress={() => Linking.openURL(action.intent_url!).catch(() => setNote('No UPI app found on this phone.'))} />}
+        </View>
+      )}
+
+      {action?.type === 'await_customer' && (
+        <View style={s.center}>
+          <LogoMark size={110} onDark />
+          <Text style={s.tapTitle}>Waiting for the customer to approve</Text>
+          <Text style={s.light}>They see this amount on their own phone and tap Approve. {offline ? 'No internet. Checking again…' : ''}</Text>
         </View>
       )}
 

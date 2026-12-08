@@ -24,8 +24,9 @@ class PaymentCreate(BaseModel):
     merchant_id: str
     amount_minor: int = Field(gt=0, description="Integer minor units, e.g. paise or cents")
     currency: str = Field(min_length=3, max_length=3)
-    method: str = Field(default="card_tap", pattern="^(card_tap|upi_qr|upi_intent)$")
+    method: str = Field(default="card_tap", pattern="^(card_tap|upi_qr|upi_intent|taptap)$")
     reference: str | None = Field(default=None, max_length=120)
+    pay_code: str | None = Field(default=None, pattern=r"^\d{6}$", description="The customer's Tap Tap code, for method taptap")
 
 
 class RefundCreate(BaseModel):

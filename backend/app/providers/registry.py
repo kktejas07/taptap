@@ -56,6 +56,8 @@ def resolve_adapter(country: str, method: str) -> ProviderAdapter:
     if get_settings().provider_mode == "mock":
         return get_adapter("mock")
 
+    if method == "taptap":
+        raise MethodUnavailable("method_unavailable", "Paying with Tap Tap is not available yet in live mode")
     if method in ("upi_qr", "upi_intent"):
         if country != "IN":
             raise MethodUnavailable("method_unavailable", f"{method} is only available in India")

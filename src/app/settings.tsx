@@ -43,6 +43,7 @@ export default function Settings() {
         </View>
       )}
       <View style={form.card}>
+        {isOwner && <RowLink title="Pay with Tap Tap" sub="Show your code to pay at another shop" onPress={() => router.push('/wallet')} />}
         <RowLink title="Sales by day" sub="The last 7 days" onPress={() => router.push('/daily')} />
         <RowLink title="Refer a shop" sub="Share your code with another owner" onPress={() => router.push('/refer')} />
         <RowLink title="Help" sub="Common questions" onPress={() => router.push('/help')} />

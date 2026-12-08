@@ -3,6 +3,7 @@ import type { Config } from './storage';
 export type NextAction =
   | { type: 'show_qr'; intent_url?: string | null; qr_data?: string | null; image_url?: string | null }
   | { type: 'collect_tap'; sdk: string }
+  | { type: 'await_customer' }
   | null;
 
 export type Payment = {
@@ -58,10 +59,10 @@ export class TapPayApi {
     return body as T;
   }
 
-  createPayment(amountMinor: number, method: 'upi_qr' | 'card_tap', idempotencyKey: string, reference?: string) {
+  createPayment(amountMinor: number, method: 'upi_qr' | 'card_tap' | 'taptap', idempotencyKey: string, reference?: string, payCode?: string) {
     return this.call<Payment>('/v1/payments', {
       method: 'POST', idempotencyKey,
-      body: JSON.stringify({ merchant_id: this.cfg.merchantId, amount_minor: amountMinor, currency: this.cfg.currency, method, reference }),
+      body: JSON.stringify({ merchant_id: this.cfg.merchantId, amount_minor: amountMinor, currency: this.cfg.currency, method, reference, pay_code: payCode }),
     });
   }
   getPayment = (id: string) => this.call<Payment>(`/v1/payments/${id}`);
@@ -85,6 +86,10 @@ export class TapPayApi {
   revokeDevice = (id: string) => this.send<unknown>('POST', `/v1/devices/${id}/revoke`);
   refund = (paymentId: string, amountMinor: number, reason?: string, pin?: string) =>
     this.send<{ id: string; state: string }>('POST', '/v1/refunds', { payment_id: paymentId, amount_minor: amountMinor, reason, pin });
+  walletCode = () => this.send<{ code: string; expires_in_seconds: number }>('POST', '/v1/wallet/code');
+  walletRequests = () => this.call<{ data: WalletRequest[] }>('/v1/wallet/requests').then((r) => r.data);
+  walletHistory = () => this.call<{ data: WalletRequest[] }>('/v1/wallet/history').then((r) => r.data);
+  walletDecide = (id: string, what: 'approve' | 'decline') => this.send<WalletRequest>('POST', `/v1/wallet/requests/${id}/${what}`);
   daily = (days = 7) => this.call<Daily>(`/v1/merchants/${this.cfg.merchantId}/daily?days=${days}`);
   receipt = (id: string) => this.call<Receipt>(`/v1/payments/${id}/receipt`);
   emailReceipt = (id: string, to: string) =>
@@ -111,3 +116,4 @@ export type Receipt = {
   refunded_minor: number; paid_at: string;
 };
 export type Referral = { code: string; currency: string; bonus_minor: number | null; joined: number; qualified: number; owed_minor: number };
+export type WalletRequest = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };

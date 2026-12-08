@@ -24,7 +24,7 @@ export default function Code() {
         currency = (await res.json()).currency ?? '';
       }
       await save({ baseUrl, deviceToken: r.token, merchantId: m?.id ?? '', country: m?.country ?? '', currency, role: 'owner', email });
-      router.replace(m ? '/' : '/onboarding/business');
+      router.replace(m ? '/' : '/start');
     } catch (e: any) { setErr(e.message ?? 'Could not verify the code'); } finally { setBusy(false); }
   }
   async function resend() {
