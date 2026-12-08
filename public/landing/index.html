@@ -5,7 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tap Tap: take card and UPI payments on your phone</title>
 <meta name="description" content="Tap Tap turns the phone you already own into a payment terminal. Card tap and UPI QR, with no card machine, no autopay and no saved cards.">
-<link rel="icon" href="/favicon.ico">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="shortcut icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#2447F9">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap" rel="stylesheet">
 <style>
@@ -228,6 +233,65 @@ Idempotency-Key: order-1042-try-1
     root.appendChild(ring);
     ring.addEventListener('animationend', function () { ring.remove(); });
   });
+})();
+
+// Mouse-only effects (skipped on touch screens and for people who prefer less motion).
+(function () {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  var root = document.body.firstElementChild;
+
+  // Follow text: each letter of the headline leans toward the cursor and springs back.
+  var h1 = document.querySelector('h1');
+  var letters = [];
+  if (h1) {
+    h1.setAttribute('aria-label', h1.innerText.replace(/\s+/g, ' ').trim());
+    (function wrap(node) {
+      Array.prototype.slice.call(node.childNodes).forEach(function (n) {
+        if (n.nodeType === 3) {
+          var frag = document.createDocumentFragment();
+          n.textContent.split('').forEach(function (ch) {
+            if (ch === ' ') { frag.appendChild(document.createTextNode(' ')); return; }
+            var sp = document.createElement('span');
+            sp.textContent = ch; sp.setAttribute('aria-hidden', 'true');
+            sp.style.display = 'inline-block';
+            sp.style.transition = 'transform .35s cubic-bezier(.2,.8,.2,1)';
+            letters.push(sp); frag.appendChild(sp);
+          });
+          node.replaceChild(frag, n);
+        } else if (n.nodeType === 1 && n.tagName !== 'BR') wrap(n);
+      });
+    })(h1);
+  }
+
+  // Trail: small blue and red circles drop behind the cursor and fade.
+  var last = null, flip = 0;
+  function drop(x, y) {
+    var d = document.createElement('span');
+    d.setAttribute('aria-hidden', 'true');
+    d.style.cssText = 'position:fixed;left:' + x + 'px;top:' + y + 'px;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;pointer-events:none;z-index:6;opacity:.55;transition:transform .8s ease-out,opacity .8s ease-out;background:' + (flip++ % 2 ? '#D81F2A' : '#2447F9');
+    root.appendChild(d);
+    requestAnimationFrame(function () { d.style.transform = 'translateY(18px) scale(.2)'; d.style.opacity = '0'; });
+    setTimeout(function () { d.remove(); }, 850);
+  }
+
+  var queued = false, mx = 0, my = 0;
+  document.addEventListener('pointermove', function (e) {
+    mx = e.clientX; my = e.clientY;
+    if (!last || Math.hypot(mx - last[0], my - last[1]) > 46) { drop(mx, my); last = [mx, my]; }
+    if (queued || !letters.length) return;
+    queued = true;
+    requestAnimationFrame(function () {
+      queued = false;
+      letters.forEach(function (l) {
+        var r = l.getBoundingClientRect();
+        var dx = mx - (r.left + r.width / 2), dy = my - (r.top + r.height / 2);
+        var dist = Math.hypot(dx, dy), pull = Math.max(0, 1 - dist / 260);
+        l.style.transform = 'translate(' + (dx / (dist || 1) * pull * 14).toFixed(1) + 'px,' + (dy / (dist || 1) * pull * 14).toFixed(1) + 'px)';
+      });
+    });
+  });
+  document.addEventListener('pointerleave', function () { letters.forEach(function (l) { l.style.transform = ''; }); });
 })();
 </script>
 </body>
