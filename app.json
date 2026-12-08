@@ -25,7 +25,9 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "themeColor": "#2447F9",
+      "description": "Take card and UPI payments on your phone."
     },
     "plugins": [
       "expo-router",
