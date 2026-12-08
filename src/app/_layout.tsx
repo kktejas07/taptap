@@ -29,6 +29,8 @@ export default function Root() {
         <Stack.Screen name="sign-in" options={{ headerShown: false }} />
         <Stack.Screen name="code" options={{ title: 'Enter code' }} />
         <Stack.Screen name="join" options={{ title: 'Join a shop' }} />
+        <Stack.Screen name="start" options={{ headerShown: false }} />
+        <Stack.Screen name="wallet" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding/business" options={{ title: 'Your shop', headerBackVisible: false }} />
         <Stack.Screen name="onboarding/bank" options={{ title: 'Bank account' }} />
         <Stack.Screen name="refund/[id]" options={{ title: 'Refund' }} />

@@ -29,7 +29,7 @@ export default function History() {
         <TouchableOpacity style={s.row} onPress={() => router.push({ pathname: '/pay/[id]', params: { id: item.id } })}>
           <View>
             <Text style={s.amt}>{formatMinor(item.amount_minor, item.currency)}</Text>
-            <Text style={s.sub}>{item.method === 'card_tap' ? 'Card tap' : 'UPI'}</Text>
+            <Text style={s.sub}>{item.method === 'card_tap' ? 'Card tap' : item.method === 'taptap' ? 'Tap Tap' : 'UPI'}</Text>
           </View>
           <Text style={[s.state, item.state === 'captured' && { color: colors.ok }, item.state === 'declined' && { color: colors.bad }]}>{item.state.replace('_', ' ')}</Text>
         </TouchableOpacity>

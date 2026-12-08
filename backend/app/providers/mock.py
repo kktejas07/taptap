@@ -18,12 +18,14 @@ from .base import (
 
 class MockAdapter:
     name = "mock"
-    methods = frozenset({"card_tap", "upi_qr", "upi_intent"})
+    methods = frozenset({"card_tap", "upi_qr", "upi_intent", "taptap"})
 
     def create_payment(self, data: CreatePaymentInput) -> ProviderPayment:
         if data.amount_minor == 13:  # lets tests and the app exercise the provider-error path
             raise ProviderError("mock provider rejected amount 13")
         ref = f"mock_{data.payment_id}"
+        if data.method == "taptap":  # the customer approves on their own phone
+            return ProviderPayment(ref, None, {"type": "await_customer"})
         if data.method == "card_tap":
             return ProviderPayment(ref, f"mock_secret_{data.payment_id}", {"type": "collect_tap", "sdk": "mock"})
         intent = (

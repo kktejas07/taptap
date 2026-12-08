@@ -15,7 +15,7 @@ Take card taps and UPI payments on a phone, with no card machine.
 # API (mock provider, no keys needed)
 cd backend
 pip install -r requirements.txt
-python3 -m pytest                      # 40 tests
+python3 -m pytest                      # 43 tests
 uvicorn app.main:app --port 3000       # http://localhost:3000/docs
 python3 scripts/bootstrap.py --url http://localhost:3000 --admin-token dev-admin-token
 
@@ -64,6 +64,14 @@ code from the owner (Settings, Staff phones); they can take payments but cannot 
 every refund, set the largest sale a staff phone may charge, remove phones, and delete the account.
 The older "Connect with a token" screen (`/setup`) still works for testing with `scripts/bootstrap.py`.
 
+## Pay with Tap Tap (test mode only)
+
+A customer signs in, chooses "I want to pay with Tap Tap" and shows a 6-digit code (also drawn as a QR). The shop picks the
+Tap Tap method, enters the amount and the code, and the customer approves the exact amount on their own phone. The code works once
+and changes every 2 minutes. Tap Tap stores no card and holds no balance.
+This works in mock mode only. In live mode the approval must charge the customer through a payment provider (a card saved with the
+provider, or UPI); that step is not built, so the API answers `method_unavailable`. Person-to-person transfers are not built.
+
 ## Landing page
 
 `public/landing/index.html` is a static page served by the web build at `/landing/`. Its buttons open the web app at `/`.
@@ -79,7 +87,7 @@ The web build stores the device token in the browser's local storage; phones use
 
 ## What has been verified
 
-- Backend: 40 automated tests, run on SQLite and on PostgreSQL 16.
+- Backend: 43 automated tests, run on SQLite and on PostgreSQL 16.
 - Web app, in a headless browser against the API in mock mode: sign in with an emailed code, shop and bank setup, a sale, refund, owner PIN, staff charge limit, a second phone joining with a code and being removed, notifications, profile, sales by day, help, terms, delete account, and the landing page.
 - App: TypeScript check, lint, Android and web bundles.
 

@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 /** `deviceToken` holds the session key: an owner key after email sign-in, or a staff device key. */
 export type Config = {
   baseUrl: string; deviceToken: string; merchantId: string; country: string; currency: string;
-  role?: 'owner' | 'staff'; email?: string;
+  role?: 'owner' | 'staff' | 'customer'; email?: string;
 };
 const KEY = 'tappay.config';
 const WELCOMED = 'tappay.welcomed';

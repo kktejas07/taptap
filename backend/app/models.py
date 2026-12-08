@@ -91,6 +91,17 @@ class JoinCode(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PayCode(Base):
+    """Short-lived code a customer shows a shop to be charged with Tap Tap. Single use."""
+    __tablename__ = "pay_codes"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("pc"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Merchant(Base):
     __tablename__ = "merchants"
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("mer"))
@@ -138,6 +149,8 @@ class Payment(Base):
     refunded_minor: Mapped[int] = mapped_column(Integer, default=0)
     needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
     # Unguessable token for the public receipt page (/r/<token>); never the payment id
+    # Set for "taptap" payments: the customer who showed their code and must approve the request
+    customer_user_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
     receipt_token: Mapped[str] = mapped_column(String(40), unique=True, default=lambda: uuid.uuid4().hex)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

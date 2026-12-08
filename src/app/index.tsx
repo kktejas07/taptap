@@ -1,6 +1,6 @@
 import { Redirect, router } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiFailure, newIdempotencyKey } from '../lib/api';
 import { formatMinor, toMinor } from '../lib/money';
@@ -8,12 +8,13 @@ import { useSession } from '../lib/session';
 import { Logo } from '../lib/Logo';
 import { Button, colors } from '../lib/ui';
 
-type Method = 'upi_qr' | 'card_tap';
+type Method = 'taptap' | 'upi_qr' | 'card_tap';
 
 export default function Charge() {
   const { ready, config, api } = useSession();
   const [amount, setAmount] = useState('');
-  const [method, setMethod] = useState<Method>(config?.country === 'IN' ? 'upi_qr' : 'card_tap');
+  const [method, setMethod] = useState<Method>('taptap');
+  const [payCode, setPayCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
@@ -22,19 +23,20 @@ export default function Charge() {
 
   if (!ready) return null;
   if (!config || !api) return <Redirect href="/welcome" />;
-  if (!config.merchantId) return <Redirect href="/onboarding/business" />;
+  if (config.role === 'customer') return <Redirect href="/wallet" />;
+  if (!config.merchantId) return <Redirect href="/start" />;
 
   const minor = toMinor(amount, config.currency);
 
   async function charge() {
     if (!minor || !api) return;
     setBusy(true); setError(''); setOffline(false);
-    const sig = `${minor}:${method}`;
+    const sig = `${minor}:${method}:${payCode}`;
     if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() };
     try {
-      const p = await api.createPayment(minor, method, attempt.current.key);
+      const p = await api.createPayment(minor, method, attempt.current.key, undefined, method === 'taptap' ? payCode : undefined);
       attempt.current = null;
-      setAmount('');
+      setAmount(''); setPayCode('');
       router.push({ pathname: '/pay/[id]', params: { id: p.id } });
     } catch (e) {
       setOffline(e instanceof ApiFailure && e.code === 'network');
@@ -48,9 +50,14 @@ export default function Charge() {
       <Text style={s.label}>Amount to collect</Text>
       <Text style={[s.amount, !amount && { color: colors.mute }]} accessibilityLabel={`Amount ${amount || '0'}`}>{amount || '0'}</Text>
       <View style={s.row}>
+        <Chip label="Tap Tap" on={method === 'taptap'} onPress={() => setMethod('taptap')} />
         {config.country === 'IN' && <Chip label="UPI QR" on={method === 'upi_qr'} onPress={() => setMethod('upi_qr')} />}
         <Chip label="Card tap" on={method === 'card_tap'} onPress={() => setMethod('card_tap')} />
       </View>
+      {method === 'taptap' && (
+        <TextInput accessibilityLabel="Customer's Tap Tap code" value={payCode} onChangeText={(t) => setPayCode(t.replace(/\D/g, '').slice(0, 6))}
+          keyboardType="number-pad" placeholder="Customer's Tap Tap code (6 digits)" placeholderTextColor="#8A93A8" style={s.code} />
+      )}
       <View style={s.pad}>
         {KEYS.map((k) => (
           <Pressable key={k} accessibilityRole="button" accessibilityLabel={k === '<' ? 'Delete last digit' : k}
@@ -62,7 +69,7 @@ export default function Charge() {
       {offline
         ? <View style={s.offline}><Text style={s.offTitle}>No internet connection</Text><Text style={s.offText}>Nothing has been charged. Check Wi-Fi or mobile data, then press Charge again. It is safe to retry.</Text></View>
         : !!error && <Text style={s.err}>{error}</Text>}
-      <Button title={minor ? `Charge ${formatMinor(minor, config.currency)}` : 'Enter an amount'} onPress={charge} busy={busy} disabled={!minor} />
+      <Button title={minor ? `Charge ${formatMinor(minor, config.currency)}` : 'Enter an amount'} onPress={charge} busy={busy} disabled={!minor || (method === 'taptap' && payCode.length !== 6)} />
       <View style={s.links}>
         <Button title="Today" kind="ghost" onPress={() => router.push('/today')} style={{ flex: 1 }} />
         <Button title="Payments" kind="ghost" onPress={() => router.push('/history')} style={{ flex: 1 }} />
@@ -96,13 +103,14 @@ const s = StyleSheet.create({
   label: { textAlign: 'center', color: colors.mute, fontSize: 15 },
   amount: { textAlign: 'center', fontSize: 64, fontWeight: '800', color: colors.ink, letterSpacing: -2 },
   pad: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between' },
-  key: { width: '31%', height: 60, borderRadius: 18, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
+  key: { width: '31%', height: 54, borderRadius: 18, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
   keyText: { fontSize: 26, fontWeight: '700', color: colors.ink },
   row: { flexDirection: 'row', gap: 10, justifyContent: 'center' },
   chip: { paddingVertical: 10, paddingHorizontal: 18, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff' },
   chipOn: { backgroundColor: colors.ink, borderColor: colors.ink },
   chipText: { fontWeight: '600', color: colors.ink },
   err: { color: colors.bad, textAlign: 'center' },
+  code: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#C5CBDC', borderRadius: 14, height: 50, paddingHorizontal: 16, fontSize: 17, color: colors.ink, textAlign: 'center' },
   offline: { backgroundColor: '#E8EBF3', borderRadius: 16, padding: 14, gap: 2 },
   offTitle: { fontWeight: '800', color: colors.ink, fontSize: 16 },
   offText: { color: colors.ink, fontSize: 14 },

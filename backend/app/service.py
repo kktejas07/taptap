@@ -37,7 +37,7 @@ def _replay(existing: Payment, amount_minor: int, currency: str, method: str) ->
 
 # ---------------------------------------------------------------------------------------------
 def create_payment(db: Session, merchant: Merchant, *, amount_minor: int, currency: str, method: str,
-                   reference: str | None, idempotency_key: str) -> tuple[Payment, bool]:
+                   reference: str | None, idempotency_key: str, customer_user_id: str | None = None) -> tuple[Payment, bool]:
     """Returns (payment, created). A repeated idempotency key returns the original payment."""
     currency = currency.upper()
     find = select(Payment).where(Payment.merchant_id == merchant.id, Payment.idempotency_key == idempotency_key)
@@ -55,7 +55,8 @@ def create_payment(db: Session, merchant: Merchant, *, amount_minor: int, curren
         raise ApiError(422, exc.code, exc.message) from exc
 
     payment = Payment(merchant_id=merchant.id, amount_minor=amount_minor, currency=currency, method=method,
-                      idempotency_key=idempotency_key, reference=reference, provider=adapter.name)
+                      idempotency_key=idempotency_key, reference=reference, provider=adapter.name,
+                      customer_user_id=customer_user_id)
     payment.merchant = merchant
     db.add(payment)
     try:

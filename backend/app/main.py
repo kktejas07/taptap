@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import accounts, ledger, limits, mailer, service, webhooks_out
+from . import accounts, ledger, limits, mailer, service, wallet, webhooks_out
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import SessionLocal, engine, ensure_columns, get_db
@@ -75,6 +75,7 @@ if _origins:
 
 
 app.include_router(accounts.router)
+app.include_router(wallet.router)
 
 
 @app.exception_handler(ApiError)
@@ -195,7 +196,7 @@ def _owned_payment(db: Session, p: Principal, payment_id: str) -> Payment:
 
 
 @app.post("/v1/payments", status_code=201)
-def create_payment(body: PaymentCreate, background: BackgroundTasks,
+def create_payment(body: PaymentCreate, background: BackgroundTasks, request: Request,
                    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=80),
                    p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
     merchant = merchant_for(db, p, body.merchant_id)
@@ -204,9 +205,18 @@ def create_payment(body: PaymentCreate, background: BackgroundTasks,
     limit = merchant.staff_charge_limit_minor
     if p.is_device and limit and body.amount_minor > limit:
         raise ApiError(403, "over_staff_limit", "This amount is above the limit the owner set for staff phones")
+    customer_id, pay_code = None, None
+    if body.method == "taptap":
+        replay = db.scalar(select(Payment).where(Payment.merchant_id == merchant.id, Payment.idempotency_key == idempotency_key))
+        if not replay:
+            if not body.pay_code:
+                raise ApiError(422, "pay_code_required", "Enter the customer's Tap Tap code")
+            pay_code, customer = wallet.resolve_pay_code(db, request, body.pay_code, merchant)
+            customer_id = customer.id
+            pay_code.used = True  # committed together with the payment
     payment, created = service.create_payment(
         db, merchant, amount_minor=body.amount_minor, currency=body.currency, method=body.method,
-        reference=body.reference, idempotency_key=idempotency_key)
+        reference=body.reference, idempotency_key=idempotency_key, customer_user_id=customer_id)
     background.add_task(_deliver_now)
     return JSONResponse(payment_dict(payment), status_code=201 if created else 200)
 
