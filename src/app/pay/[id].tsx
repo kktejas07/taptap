@@ -9,6 +9,7 @@ import { LogoMark } from '../../lib/Logo';
 import { formatMinor } from '../../lib/money';
 import { useSession } from '../../lib/session';
 import { useTapToPay } from '../../lib/terminal';
+import { useUpiTap } from '../../lib/upiTap';
 import { Button, colors } from '../../lib/ui';
 
 const FINAL = new Set(['captured', 'declined', 'cancelled', 'refunded', 'partially_refunded']);
@@ -22,6 +23,8 @@ export default function PaymentScreen() {
   const [offline, setOffline] = useState(false);
   const stopped = useRef(false);
   const tap = useTapToPay();
+  const qr = p && !FINAL.has(p.state) && p.next_action?.type === 'show_qr' ? p.next_action : null;
+  const upiTapOn = useUpiTap(qr ? qr.qr_data ?? qr.intent_url : null);
 
   useEffect(() => {
     stopped.current = false;
@@ -135,6 +138,7 @@ export default function PaymentScreen() {
             : action.image_url ? <Image source={{ uri: action.image_url }} style={{ width: 240, height: 240 }} resizeMode="contain" />
             : <Text style={s.mute}>No QR was returned. Cancel and try again.</Text>}
           <Text style={s.qrTitle}>Scan with any UPI app</Text>
+          {upiTapOn && <Text style={s.mute}>Trial: the customer can also tap their Android phone on the back of this phone.</Text>}
           <Text style={s.mute}>{offline ? 'No internet. Checking again…' : 'Waiting for the customer…'}</Text>
           {!!action.intent_url && <Button title="Open in UPI app" kind="ghost" onPress={() => Linking.openURL(action.intent_url!).catch(() => setNote('No UPI app found on this phone.'))} />}
         </View>
