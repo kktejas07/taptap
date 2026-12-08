@@ -72,6 +72,14 @@ and changes every 2 minutes. Tap Tap stores no card and holds no balance.
 This works in mock mode only. In live mode the approval must charge the customer through a payment provider (a card saved with the
 provider, or UPI); that step is not built, so the API answers `method_unavailable`. Person-to-person transfers are not built.
 
+## Scanning the customer's code
+
+On the charge screen, "Scan the customer's code" opens the camera (`src/app/scan.tsx`). The customer's Pay with Tap Tap screen shows a
+QR holding `taptap:` and the 6 digits; a good read returns to the charge screen with the code filled in, and the shop can still type over it.
+Tested in a browser with a fake camera: the camera shows the QR and a scanned code fills the box. The final decode of the QR was not seen
+because the test sandbox blocks the scanner download the web build needs; try it on a real phone. Camera access is only asked for when the
+shop opens the scan screen.
+
 ## UPI tap (trial, not tested on a phone)
 
 On an Android build, while a UPI QR is on screen the shop's phone also answers NFC taps with the same UPI link
