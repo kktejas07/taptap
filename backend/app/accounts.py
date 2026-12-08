@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import limits, mailer, service
+from . import limits, mailer, service, tax
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import get_db
@@ -250,6 +250,7 @@ class MerchantUpdate(BaseModel):
     address: str | None = Field(default=None, max_length=300)
     tax_id: str | None = Field(default=None, max_length=40)
     staff_charge_limit_minor: int | None = Field(default=None, ge=0, description="0 removes the limit")
+    gst_rate_bps: int | None = Field(default=None, ge=-1, le=4000, description="GST included in prices, in basis points (1800 = 18%). -1 turns GST invoices off")
     bank: Bank | None = None
 
 
@@ -262,6 +263,15 @@ def merchant_update(merchant_id: str, body: MerchantUpdate, p: Principal = Depen
             setattr(m, field, value.strip() or None if field != "name" else value.strip())
     if body.staff_charge_limit_minor is not None:
         m.staff_charge_limit_minor = body.staff_charge_limit_minor or None
+    if body.gst_rate_bps is not None:
+        if body.gst_rate_bps < 0:
+            m.gst_rate_bps = None
+        else:
+            if m.country != "IN":
+                raise ApiError(422, "gst_india_only", "GST invoices are for shops in India")
+            if not tax.valid_gstin(m.tax_id):
+                raise ApiError(422, "gstin_required", "Add a valid 15-character GSTIN before turning on GST invoices")
+            m.gst_rate_bps = body.gst_rate_bps
     if body.bank:
         # Only what is needed to show "account ending 4821"; the full number is not stored.
         m.bank_holder, m.bank_last4 = body.bank.holder.strip(), body.bank.account_number[-4:]

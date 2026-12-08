@@ -125,6 +125,8 @@ class Merchant(Base):
     bank_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     bank_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # submitted | verified
     staff_charge_limit_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # GST rate in basis points (1800 = 18%) the shop's prices include. None = the shop does not issue GST invoices.
+    gst_rate_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # None/active | closed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -237,4 +239,26 @@ class WebhookDelivery(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PushToken(Base):
+    """A phone that can be sent push notifications (Expo push token). One row per token."""
+    __tablename__ = "push_tokens"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("pt"))
+    token: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    user_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)  # set for signed-in people
+    merchant_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)  # set for staff phones
+    platform: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DailySummarySent(Base):
+    """Marks that a shop's summary for one UTC day has been handled, so it is never emailed twice."""
+    __tablename__ = "daily_summaries_sent"
+    __table_args__ = (UniqueConstraint("merchant_id", "day", name="uq_summary_day"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ds"))
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True)
+    day: Mapped[str] = mapped_column(String(10))  # YYYY-MM-DD, UTC
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

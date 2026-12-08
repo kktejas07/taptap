@@ -1,0 +1,103 @@
+"""Push notifications through Expo's push service (https://docs.expo.dev/push-notifications/sending-notifications/).
+
+Phones register an Expo push token; the API posts messages to Expo, which delivers them. Sending never blocks or
+fails a payment: it runs in a background thread and errors are dropped. Written from Expo's documented API; not yet
+run against the real service.
+"""
+from __future__ import annotations
+
+import threading
+
+import httpx
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session
+
+from .auth import Principal, require_principal
+from .config import get_settings
+from .db import SessionLocal, get_db
+from .errors import ApiError
+from .models import Merchant, Payment, PushToken
+
+router = APIRouter(prefix="/v1")
+
+
+class TokenIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200, pattern=r"^(Expo|Exponent)PushToken\[[^\]]+\]$")
+    platform: str | None = Field(default=None, pattern="^(android|ios|web)$")
+
+
+@router.post("/push_token", status_code=201)
+def register(body: TokenIn, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    """Register this phone for notifications. A token belongs to one sign-in at a time; registering it again moves it."""
+    row = db.scalar(select(PushToken).where(PushToken.token == body.token))
+    if not row:
+        row = PushToken(token=body.token, tenant_id=p.tenant.id)
+        db.add(row)
+    row.tenant_id, row.platform = p.tenant.id, body.platform
+    row.user_id = p.key.user_id
+    row.merchant_id = p.key.merchant_id if p.is_device else None
+    db.commit()
+    return {"registered": True}
+
+
+@router.delete("/push_token")
+def unregister(token: str, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    db.execute(delete(PushToken).where(PushToken.token == token, PushToken.tenant_id == p.tenant.id))
+    db.commit()
+    return {"registered": False}
+
+
+def _post(messages: list[dict]) -> None:
+    """Send to Expo and drop tokens it says are dead. Runs in a background thread."""
+    s = get_settings()
+    try:
+        resp = httpx.post(s.push_url, json=messages, timeout=10, headers={"Accept": "application/json"})
+        results = (resp.json() or {}).get("data") or []
+    except Exception:
+        return
+    dead = [m["to"] for m, r in zip(messages, results)
+            if isinstance(r, dict) and (r.get("details") or {}).get("error") == "DeviceNotRegistered"]
+    if dead:
+        with SessionLocal() as db:
+            db.execute(delete(PushToken).where(PushToken.token.in_(dead)))
+            db.commit()
+
+
+def _send(tokens: list[str], title: str, body: str, data: dict | None = None) -> int:
+    if not tokens or not get_settings().push_enabled:
+        return 0
+    messages = [{"to": t, "title": title, "body": body, "sound": "default", "data": data or {}} for t in tokens]
+    threading.Thread(target=_post, args=(messages,), daemon=True).start()
+    return len(messages)
+
+
+def money(amount_minor: int, currency: str) -> str:
+    symbol = {"INR": "₹", "USD": "$", "AED": "AED "}.get(currency, currency + " ")
+    return f"{symbol}{amount_minor / 100:,.2f}"
+
+
+def _shop_tokens(db: Session, merchant: Merchant) -> list[str]:
+    """The owner's phones and the staff phones of this shop."""
+    return list(db.scalars(select(PushToken.token).where(
+        PushToken.tenant_id == merchant.tenant_id, or_(PushToken.merchant_id.is_(None), PushToken.merchant_id == merchant.id))))
+
+
+def payment_paid(db: Session, payment: Payment) -> int:
+    return _send(_shop_tokens(db, payment.merchant), f"{money(payment.amount_minor, payment.currency)} received",
+                 "Payment collected with Tap Tap", {"payment_id": payment.id, "type": "paid"})
+
+
+def payment_declined(db: Session, payment: Payment) -> int:
+    return _send(_shop_tokens(db, payment.merchant), "Payment not completed",
+                 f"{money(payment.amount_minor, payment.currency)} was declined", {"payment_id": payment.id, "type": "declined"})
+
+
+def approval_requested(db: Session, payment: Payment) -> int:
+    """Tell the customer a shop is waiting for them to approve."""
+    if not payment.customer_user_id:
+        return 0
+    tokens = list(db.scalars(select(PushToken.token).where(PushToken.user_id == payment.customer_user_id)))
+    return _send(tokens, f"{payment.merchant.name} is asking for {money(payment.amount_minor, payment.currency)}",
+                 "Open Tap Tap to approve or decline", {"payment_id": payment.id, "type": "approval"})
