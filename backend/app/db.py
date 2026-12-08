@@ -23,6 +23,28 @@ def make_engine(url: str):
     return create_engine(url, pool_pre_ping=True)
 
 
+def ensure_columns(engine, metadata) -> list[str]:
+    """Add columns that exist in the models but not yet in the database (create_all only makes new tables).
+    Only nullable columns are added, so this is safe to run at every start. Returns what it added."""
+    from sqlalchemy import inspect, text
+    from sqlalchemy.schema import CreateColumn
+
+    added = []
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have or not col.nullable:
+                    continue
+                ddl = str(CreateColumn(col).compile(dialect=engine.dialect)).replace(" UNIQUE", "")
+                conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN {ddl}'))
+                added.append(f"{table.name}.{col.name}")
+    return added
+
+
 engine = make_engine(get_settings().database_url)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 

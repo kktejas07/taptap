@@ -22,6 +22,7 @@ export default function Charge() {
 
   if (!ready) return null;
   if (!config || !api) return <Redirect href="/welcome" />;
+  if (!config.merchantId) return <Redirect href="/onboarding/business" />;
 
   const minor = toMinor(amount, config.currency);
 

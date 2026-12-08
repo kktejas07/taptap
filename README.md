@@ -15,7 +15,7 @@ Take card taps and UPI payments on a phone, with no card machine.
 # API (mock provider, no keys needed)
 cd backend
 pip install -r requirements.txt
-python3 -m pytest                      # 31 tests
+python3 -m pytest                      # 40 tests
 uvicorn app.main:app --port 3000       # http://localhost:3000/docs
 python3 scripts/bootstrap.py --url http://localhost:3000 --admin-token dev-admin-token
 
@@ -46,7 +46,8 @@ Environment (set these in Dokploy, never in the repository):
 | `TAPPAY_PROVIDER_MODE` | `mock` (default) or `live`. |
 | `TAPPAY_RAZORPAY_KEY_ID`, `TAPPAY_RAZORPAY_KEY_SECRET`, `TAPPAY_RAZORPAY_WEBHOOK_SECRET` | UPI in India. Use `rzp_test_` keys first. |
 | `TAPPAY_STRIPE_SECRET_KEY`, `TAPPAY_STRIPE_WEBHOOK_SECRET` | Card tap through Stripe Terminal. |
-| `TAPPAY_POSTAL_URL`, `TAPPAY_POSTAL_API_KEY`, `TAPPAY_POSTAL_FROM` | Postal mail server for emailed receipts. |
+| `TAPPAY_POSTAL_URL`, `TAPPAY_POSTAL_API_KEY`, `TAPPAY_POSTAL_FROM` | Postal mail server. **Needed for sign-in**: owners sign in with a code sent by email. Also sends receipts. |
+| `TAPPAY_AUTH_DEV_CODES` | `true` returns the sign-in code in the API response so the app can be tried without a mail server. Test servers only: with it on, anyone can sign in as any email. |
 
 Tables are created on first start. Run one instance only: the unpaid-payment sweeper and webhook sender run inside the process.
 Health check: `GET /health`.
@@ -55,6 +56,17 @@ Health check: `GET /health`.
 `EXPO_PUBLIC_API_URL=https://<your API address>`.
 
 Provider webhooks: point Razorpay at `/v1/providers/razorpay/webhook` and Stripe at `/v1/providers/stripe/webhook`.
+
+## Accounts
+
+Owners sign in with a 6-digit code sent to their email, then add their shop and bank account. Staff phones join with a one-time
+code from the owner (Settings, Staff phones); they can take payments but cannot refund. The owner can set a PIN that is asked before
+every refund, set the largest sale a staff phone may charge, remove phones, and delete the account.
+The older "Connect with a token" screen (`/setup`) still works for testing with `scripts/bootstrap.py`.
+
+## Landing page
+
+`public/landing/index.html` is a static page served by the web build at `/landing/`. Its buttons open the web app at `/`.
 
 ## Native builds
 
@@ -67,8 +79,8 @@ The web build stores the device token in the browser's local storage; phones use
 
 ## What has been verified
 
-- Backend: 31 automated tests, run on SQLite and on PostgreSQL 16.
-- Web app: a full sale in a headless browser against the API in mock mode (welcome, connect, charge, UPI QR, paid, receipt, thank-you, feedback).
+- Backend: 40 automated tests, run on SQLite and on PostgreSQL 16.
+- Web app, in a headless browser against the API in mock mode: sign in with an emailed code, shop and bank setup, a sale, refund, owner PIN, staff charge limit, a second phone joining with a code and being removed, notifications, profile, sales by day, help, terms, delete account, and the landing page.
 - App: TypeScript check, lint, Android and web bundles.
 
 Not verified: real Razorpay, PhonePe, Stripe or Postal calls (tested against mocked HTTP only), the app on a physical phone, and card tap.
@@ -76,4 +88,4 @@ Not verified: real Razorpay, PhonePe, Stripe or Postal calls (tested against moc
 ## Before taking real money
 
 Add database migrations (Alembic), rate limiting, backups, and sandbox tests for each provider.
-Sign-in, bank onboarding, in-app refunds, payouts and push notifications are designed but not built.
+Not built yet: bank verification and payouts (these go through the payment provider's onboarding; only the last 4 digits of the account are kept), push notifications (choices are saved, nothing is pushed), and an app lock.

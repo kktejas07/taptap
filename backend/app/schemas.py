@@ -15,6 +15,9 @@ class MerchantCreate(BaseModel):
     provider_account_id: str | None = None
     terminal_location_id: str | None = None
     referral_code: str | None = Field(default=None, max_length=12)
+    business_type: str | None = Field(default=None, max_length=60)
+    address: str | None = Field(default=None, max_length=300)
+    tax_id: str | None = Field(default=None, max_length=40)
 
 
 class PaymentCreate(BaseModel):
@@ -29,6 +32,7 @@ class RefundCreate(BaseModel):
     payment_id: str
     amount_minor: int | None = Field(default=None, gt=0, description="Omit for the full remaining amount")
     reason: str | None = Field(default=None, max_length=200)
+    pin: str | None = Field(default=None, max_length=6, description="Owner PIN, required for a signed-in owner who has set one")
 
 
 class FeedbackCreate(BaseModel):
@@ -51,7 +55,10 @@ class SimulateRequest(BaseModel):
 
 def merchant_dict(m: Merchant) -> dict:
     return {"id": m.id, "object": "merchant", "name": m.name, "country": m.country, "kyc_status": m.kyc_status,
-            "provider_account_id": m.provider_account_id, "terminal_location_id": m.terminal_location_id, "referral_code": m.referral_code}
+            "provider_account_id": m.provider_account_id, "terminal_location_id": m.terminal_location_id, "referral_code": m.referral_code,
+            "business_type": m.business_type, "address": m.address, "tax_id": m.tax_id,
+            "bank": {"holder": m.bank_holder, "last4": m.bank_last4, "code": m.bank_code, "status": m.bank_status} if m.bank_last4 else None,
+            "staff_charge_limit_minor": m.staff_charge_limit_minor, "status": m.status or "active"}
 
 
 def payment_dict(p: Payment) -> dict:

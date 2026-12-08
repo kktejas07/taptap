@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     postal_api_key: str = ""
     postal_from: str = ""       # e.g. receipts@yourdomain.com, on a domain verified in Postal
     postal_from_name: str = "Tap Tap"
+    # Sign-in codes go by email (Postal). When true, the code is also returned in the API response so the app
+    # can be tried without a mail server. NEVER enable on a server that holds real shops.
+    auth_dev_codes: bool = False
     public_base_url: str = ""  # e.g. https://pay.example.com; used in receipt links. Empty = the request host
     payment_expiry_minutes: int = 20  # unpaid payments older than this are cancelled by the sweeper
     run_webhook_worker: bool = True
