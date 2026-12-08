@@ -33,6 +33,14 @@
       "expo-router",
       "expo-secure-store",
       [
+        "expo-local-authentication",
+        { "faceIDPermission": "Tap Tap uses Face ID only to unlock the app for the shop owner." }
+      ],
+      [
+        "expo-notifications",
+        { "color": "#2447F9" }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "Tap Tap uses the camera only to scan a customer's Tap Tap code.",

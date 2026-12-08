@@ -3,11 +3,13 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Me } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { Button, RowLink, colors, form } from '../lib/ui';
 
 export default function Settings() {
   const { api, config, isOwner, signOut } = useSession();
+  const { t, lang } = useI18n();
   const [me, setMe] = useState<Me | null>(null);
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
@@ -35,30 +37,32 @@ export default function Settings() {
 
       {isOwner && (
         <View style={form.card}>
-          <RowLink title="Profile" sub={config.email} onPress={() => router.push('/profile')} />
-          <RowLink title="Bank account" sub={bank ? `Account ending ${bank.last4} · ${bank.status === 'verified' ? 'Verified' : 'Waiting for provider check'}` : 'Not added yet'} onPress={() => router.push('/onboarding/bank')} />
-          <RowLink title="Staff phones" sub="Add or remove phones" onPress={() => router.push('/staff')} />
-          <RowLink title="Security" sub="Owner PIN, staff limit, sign out all" onPress={() => router.push('/security')} />
-          <RowLink title="Notifications" sub="What Tap Tap tells you about" onPress={() => router.push('/notifications')} last />
+          <RowLink title={t('profile')} sub={config.email} onPress={() => router.push('/profile')} />
+          <RowLink title={t('bank')} sub={bank ? `Account ending ${bank.last4} · ${bank.status === 'verified' ? 'Verified' : 'Waiting for provider check'}` : 'Not added yet'} onPress={() => router.push('/onboarding/bank')} />
+          <RowLink title={t('staffPhones')} sub="Add or remove phones" onPress={() => router.push('/staff')} />
+          <RowLink title={t('security')} sub="Owner PIN, staff limit, app lock" onPress={() => router.push('/security')} />
+          <RowLink title={t('accounting')} sub={t('accountingSub')} onPress={() => router.push('/accounting')} />
+          <RowLink title={t('notifications')} sub="What Tap Tap tells you about" onPress={() => router.push('/notifications')} last />
         </View>
       )}
       <View style={form.card}>
-        {isOwner && <RowLink title="Pay with Tap Tap" sub="Show your code to pay at another shop" onPress={() => router.push('/wallet')} />}
-        <RowLink title="Sales by day" sub="The last 7 days" onPress={() => router.push('/daily')} />
-        <RowLink title="Refer a shop" sub="Share your code with another owner" onPress={() => router.push('/refer')} />
-        <RowLink title="Help" sub="Common questions" onPress={() => router.push('/help')} />
-        <RowLink title="Terms and privacy" onPress={() => router.push('/terms')} last />
+        {isOwner && <RowLink title={t('payWithTapTap')} sub="Show your code to pay at another shop" onPress={() => router.push('/wallet')} />}
+        <RowLink title={t('language')} sub={lang.toUpperCase()} onPress={() => router.push('/language')} />
+        <RowLink title={t('salesByDay')} sub="The last 7 days" onPress={() => router.push('/daily')} />
+        <RowLink title={t('referShop')} sub="Share your code with another owner" onPress={() => router.push('/refer')} />
+        <RowLink title={t('help')} sub="Common questions" onPress={() => router.push('/help')} />
+        <RowLink title={t('terms')} onPress={() => router.push('/terms')} last />
       </View>
       {!isOwner && <Text style={[form.mute, { textAlign: 'center' }]}>This phone can take payments and see today. It cannot refund or change bank details.</Text>}
 
       {confirm ? (
         <View style={{ gap: 10 }}>
           <Text style={[form.body, { textAlign: 'center' }]}>{isOwner ? 'Sign out of this phone?' : 'Disconnect this phone from the shop? You will need a new code from the owner.'}</Text>
-          <Button title="Yes, sign out" onPress={leave} />
-          <Button title="Stay signed in" kind="ghost" onPress={() => setConfirm(false)} />
+          <Button title={t('yesSignOut')} onPress={leave} />
+          <Button title={t('stayIn')} kind="ghost" onPress={() => setConfirm(false)} />
         </View>
-      ) : <Button title="Sign out" kind="ghost" onPress={() => setConfirm(true)} />}
-      {isOwner && <Text accessibilityRole="button" onPress={() => router.push('/delete-account')} style={s.del}>Delete account</Text>}
+      ) : <Button title={t('signOut')} kind="ghost" onPress={() => setConfirm(true)} />}
+      {isOwner && <Text accessibilityRole="button" onPress={() => router.push('/delete-account')} style={s.del}>{t('deleteAccount')}</Text>}
       <Text style={[form.mute, { textAlign: 'center' }]}>Tap Tap {Constants.expoConfig?.version ?? ''} · never takes a payment on its own</Text>
     </ScrollView>
   );

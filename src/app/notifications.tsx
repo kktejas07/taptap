@@ -1,18 +1,22 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
+import { useI18n } from '../lib/i18n';
+import { disablePush, enablePush, type PushResult } from '../lib/push';
 import { useSession } from '../lib/session';
 import { Toggle, form } from '../lib/ui';
 
-const ITEMS: [string, string, string][] = [
-  ['payment_sound', 'Sound when a payment arrives', 'A short tone and the amount on screen'],
-  ['declined', 'Declined payments', 'Tell me when a payment fails'],
-  ['needs_review', 'Payments that need a check', 'Money that arrived after a cancel'],
-  ['daily_summary', 'Daily summary', 'Sales, refunds and net for the day'],
-  ['news', 'Tips and product news', 'A few times a month at most'],
+const ITEMS: [string, string][] = [
+  ['payment_sound', 'A short tone and the amount on screen'],
+  ['declined', 'Tell me when a payment fails'],
+  ['needs_review', 'Money that arrived after a cancel'],
+  ['daily_summary', 'Sales, refunds and net for the day, by email'],
+  ['news', 'A few times a month at most'],
 ];
 
 export default function Notifications() {
   const { api } = useSession();
+  const { t } = useI18n();
+  const [push, setPush] = useState<PushResult | null>(null);
   const [prefs, setPrefs] = useState<Record<string, boolean> | null>(null);
   const [err, setErr] = useState('');
 
@@ -29,14 +33,24 @@ export default function Notifications() {
     catch (e: any) { setPrefs(before); setErr(e.message ?? 'Could not save'); }
   }
 
+  async function togglePush(on: boolean) {
+    if (!on) { await disablePush(api!); setPush(null); return; }
+    setPush(await enablePush(api!, true));
+  }
+  const pushNote: Record<string, string> = { denied: t('pushDenied'), no_project: t('pushNoProject'), web: t('pushWeb'), error: 'Could not switch alerts on. Try again.', on: t('pushOn') };
+
   return (
     <ScrollView contentContainerStyle={form.wrap}>
-      <Text style={form.mute}>Your choices are saved to your account. Alerts on this phone start once push notifications are switched on for Tap Tap.</Text>
+      <Text style={form.mute}>Your choices are saved to your account. Turn on alerts for this phone below.</Text>
       {!!err && <Text style={form.err}>{err}</Text>}
       <View style={form.card}>
+        <Toggle title={t('pushTitle')} sub={t('pushSub')} value={push === 'on'} onChange={togglePush} last />
+      </View>
+      {push && <Text style={push === 'on' ? form.ok : form.mute}>{pushNote[push]}</Text>}
+      <View style={form.card}>
         {prefs === null ? <Text style={[form.mute, { paddingVertical: 14 }]}>Loading…</Text>
-          : ITEMS.map(([key, title, sub], i) => (
-            <Toggle key={key} title={title} sub={sub} value={!!prefs[key]} onChange={(v) => set(key, v)} last={i === ITEMS.length - 1} />
+          : ITEMS.map(([key, sub], i) => (
+            <Toggle key={key} title={t(key as any)} sub={sub} value={!!prefs[key]} onChange={(v) => set(key, v)} last={i === ITEMS.length - 1} />
           ))}
       </View>
       <Text style={[form.mute, { textAlign: 'center' }]}>Security alerts cannot be turned off.</Text>

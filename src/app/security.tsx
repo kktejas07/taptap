@@ -1,12 +1,16 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { formatMinor, toMinor } from '../lib/money';
+import { useI18n } from '../lib/i18n';
+import { useAppLock } from '../lib/lock';
 import { useSession } from '../lib/session';
-import { Button, Field, RowLink, form } from '../lib/ui';
+import { Button, Field, RowLink, Toggle, form } from '../lib/ui';
 
 export default function Security() {
   const { api, config, signOut } = useSession();
+  const { t } = useI18n();
+  const lock = useAppLock();
   const [hasPin, setHasPin] = useState(false);
   const [limit, setLimit] = useState<number | null>(null);
   const [nonce, setNonce] = useState(0);
@@ -38,7 +42,19 @@ export default function Security() {
       {!!msg && <Text style={form.ok}>{msg}</Text>}
       {!!err && <Text style={form.err}>{err}</Text>}
 
-      <Text style={form.section}>Owner PIN</Text>
+      <Text style={form.section}>{t('appLock')}</Text>
+      <View style={form.card}>
+        <Toggle title={t('appLock')} sub={lock.enabled ? t('appLockOn') : t('appLockOff')} value={lock.enabled} last
+          onChange={async (on) => {
+            setErr(''); setMsg('');
+            if (Platform.OS === 'web') { setErr(t('lockWebNo')); return; }
+            const r = await lock.setEnabled(on);
+            if (r === 'unavailable') setErr(t('lockNotAvailable'));
+          }} />
+      </View>
+      <Text style={form.mute}>{t('appLockHelp')}</Text>
+
+      <Text style={[form.section, { marginTop: 10 }]}>Owner PIN</Text>
       <Text style={form.mute}>{hasPin ? 'A PIN is set. It is asked before every refund.' : 'Set a PIN so refunds always need you, even on an unlocked phone.'}</Text>
       {hasPin && <Field label="Current PIN" value={oldPin} onChangeText={(t) => setOldPin(t.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" secureTextEntry />}
       <Field label={hasPin ? 'New PIN (4 to 6 digits)' : 'PIN (4 to 6 digits)'} value={pin} onChangeText={(t) => setPin(t.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" secureTextEntry />
