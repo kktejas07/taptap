@@ -1,4 +1,4 @@
-import { Redirect, router } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,7 +14,11 @@ export default function Charge() {
   const { ready, config, api } = useSession();
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<Method>('taptap');
-  const [payCode, setPayCode] = useState('');
+  // The code comes from the scan screen (?code=) unless the shop types over it.
+  const { code: scanned } = useLocalSearchParams<{ code?: string }>();
+  const [typed, setTyped] = useState<string | null>(null);
+  const payCode = typed ?? (scanned && /^\d{6}$/.test(scanned) ? scanned : '');
+  const setPayCode = (v: string) => setTyped(v);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
@@ -36,7 +40,7 @@ export default function Charge() {
     try {
       const p = await api.createPayment(minor, method, attempt.current.key, undefined, method === 'taptap' ? payCode : undefined);
       attempt.current = null;
-      setAmount(''); setPayCode('');
+      setAmount(''); setTyped(null); router.setParams({ code: undefined });
       router.push({ pathname: '/pay/[id]', params: { id: p.id } });
     } catch (e) {
       setOffline(e instanceof ApiFailure && e.code === 'network');
@@ -57,6 +61,11 @@ export default function Charge() {
       {method === 'taptap' && (
         <TextInput accessibilityLabel="Customer's Tap Tap code" value={payCode} onChangeText={(t) => setPayCode(t.replace(/\D/g, '').slice(0, 6))}
           keyboardType="number-pad" placeholder="Customer's Tap Tap code (6 digits)" placeholderTextColor="#8A93A8" style={s.code} />
+      )}
+      {method === 'taptap' && (
+        <Pressable accessibilityRole="button" onPress={() => router.push('/scan')} style={s.scan}>
+          <Text style={s.scanText}>Scan the customer&apos;s code</Text>
+        </Pressable>
       )}
       <View style={s.pad}>
         {KEYS.map((k) => (
@@ -110,6 +119,8 @@ const s = StyleSheet.create({
   chipOn: { backgroundColor: colors.ink, borderColor: colors.ink },
   chipText: { fontWeight: '600', color: colors.ink },
   err: { color: colors.bad, textAlign: 'center' },
+  scan: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
+  scanText: { color: colors.brand, fontWeight: '700', fontSize: 16 },
   code: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#C5CBDC', borderRadius: 14, height: 50, paddingHorizontal: 16, fontSize: 17, color: colors.ink, textAlign: 'center' },
   offline: { backgroundColor: '#E8EBF3', borderRadius: 16, padding: 14, gap: 2 },
   offTitle: { fontWeight: '800', color: colors.ink, fontSize: 16 },
