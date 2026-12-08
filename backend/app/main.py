@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import accounts, ledger, limits, mailer, service, wallet, webhooks_out
+from . import accounts, invoices, ledger, limits, mailer, push, service, summary, wallet, webhooks_out
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import SessionLocal, engine, ensure_columns, get_db
@@ -48,6 +48,7 @@ async def _webhook_worker() -> None:
             with SessionLocal() as db:
                 await asyncio.to_thread(webhooks_out.deliver_due, db)
                 await asyncio.to_thread(service.expire_stale, db)
+                await asyncio.to_thread(summary.send_daily_summaries, db)
         except Exception:  # keep the loop alive; failures are retried with backoff
             pass
 
@@ -76,6 +77,8 @@ if _origins:
 
 app.include_router(accounts.router)
 app.include_router(wallet.router)
+app.include_router(invoices.router)
+app.include_router(push.router)
 
 
 @app.exception_handler(ApiError)
@@ -217,6 +220,8 @@ def create_payment(body: PaymentCreate, background: BackgroundTasks, request: Re
     payment, created = service.create_payment(
         db, merchant, amount_minor=body.amount_minor, currency=body.currency, method=body.method,
         reference=body.reference, idempotency_key=idempotency_key, customer_user_id=customer_id)
+    if created and payment.method == "taptap":
+        push.approval_requested(db, payment)
     background.add_task(_deliver_now)
     return JSONResponse(payment_dict(payment), status_code=201 if created else 200)
 

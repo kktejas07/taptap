@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     public_base_url: str = ""  # e.g. https://pay.example.com; used in receipt links. Empty = the request host
     payment_expiry_minutes: int = 20  # unpaid payments older than this are cancelled by the sweeper
     run_webhook_worker: bool = True
+    # Push notifications go through Expo's push service. Turn off with TAPPAY_PUSH_ENABLED=false.
+    push_enabled: bool = True
+    push_url: str = "https://exp.host/--/api/v2/push/send"
+    # The daily summary email covers the previous UTC day and is sent after this hour (UTC).
+    daily_summary_hour_utc: int = 3
 
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""

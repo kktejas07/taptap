@@ -5,6 +5,7 @@ os.environ.update(
     TAPPAY_DATABASE_URL=os.environ.get("TAPPAY_TEST_DATABASE_URL", "sqlite://"),
     TAPPAY_RUN_WEBHOOK_WORKER="false",
     TAPPAY_ADMIN_TOKEN="test-admin",
+    TAPPAY_PUSH_ENABLED="false",
 )
 
 import pytest  # noqa: E402
