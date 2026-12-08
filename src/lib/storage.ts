@@ -14,7 +14,7 @@ export const DEFAULT_API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').trim().re
 
 // Phones keep the device token in the OS keystore. The web build has no keystore, so it uses the browser's
 // localStorage: fine for a short-lived, refund-less device token, but do not use shared computers.
-const store = {
+export const store = {
   async get(key: string): Promise<string | null> {
     if (Platform.OS !== 'web') return SecureStore.getItemAsync(key);
     try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; }

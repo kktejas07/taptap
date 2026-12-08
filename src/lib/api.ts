@@ -19,7 +19,7 @@ export class ApiFailure extends Error {
 export type Merchant = {
   id: string; name: string; country: string; referral_code: string; business_type: string | null; address: string | null;
   tax_id: string | null; bank: { holder: string; last4: string; code: string; status: string } | null;
-  staff_charge_limit_minor: number | null; status: string;
+  staff_charge_limit_minor: number | null; gst_rate_bps: number | null; status: string;
 };
 export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean> };
 export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null };
@@ -97,6 +97,17 @@ export class TapPayApi {
   sendFeedback = (id: string, body: { rating: number; tags: string[]; note?: string }) =>
     this.call<{ id: string }>(`/v1/payments/${id}/feedback`, { method: 'POST', body: JSON.stringify(body) });
   referral = () => this.call<Referral>(`/v1/merchants/${this.cfg.merchantId}/referral`);
+  registerPush = (token: string, platform: 'android' | 'ios') => this.send<{ registered: boolean }>('POST', '/v1/push_token', { token, platform });
+  unregisterPush = (token: string) => this.send<{ registered: boolean }>('DELETE', `/v1/push_token?token=${encodeURIComponent(token)}`);
+  /** The sales file as text, for the Share sheet or a browser download. */
+  async exportCsv(from: string, to: string): Promise<string> {
+    let res: Response;
+    try {
+      res = await fetch(`${this.cfg.baseUrl.replace(/\/$/, '')}/v1/merchants/${this.cfg.merchantId}/export.csv?from=${from}&to=${to}`, { headers: { Authorization: `Bearer ${this.cfg.deviceToken}` } });
+    } catch { throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.'); }
+    if (!res.ok) { const b = await res.json().catch(() => ({})); throw new ApiFailure(res.status, b?.error?.code ?? 'error', b?.error?.message ?? `Request failed (${res.status})`); }
+    return res.text();
+  }
   limits = (country: string) => this.call<{ currency: string; no_pin_limit_minor: number | null }>(`/v1/limits?country=${country}`);
 }
 

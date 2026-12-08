@@ -103,7 +103,7 @@ The web build stores the device token in the browser's local storage; phones use
 
 ## What has been verified
 
-- Backend: 43 automated tests, run on SQLite and on PostgreSQL 16.
+- Backend: 53 automated tests, run on SQLite and on PostgreSQL 16.
 - Web app, in a headless browser against the API in mock mode: sign in with an emailed code, shop and bank setup, a sale, refund, owner PIN, staff charge limit, a second phone joining with a code and being removed, notifications, profile, sales by day, help, terms, delete account, and the landing page.
 - App: TypeScript check, lint, Android and web bundles.
 
@@ -112,4 +112,12 @@ Not verified: real Razorpay, PhonePe, Stripe or Postal calls (tested against moc
 ## Before taking real money
 
 Add database migrations (Alembic), rate limiting, backups, and sandbox tests for each provider.
-Not built yet: bank verification and payouts (these go through the payment provider's onboarding; only the last 4 digits of the account are kept), push notifications (choices are saved, nothing is pushed), and an app lock.
+Not built yet: bank verification and payouts (these go through the payment provider's onboarding; only the last 4 digits of the account are kept).
+
+## Alerts, app lock, languages, GST (new)
+
+- **Push alerts** ("₹1,250 received", declined, and the customer's approval request) go through Expo's push service. To receive them on a phone you need a real build with a push key: run `eas init` (adds the project id to `app.json`), then `eas credentials` and add a Firebase (FCM) key for Android, and an Apple push key for iPhone. Alerts do nothing in the web build or Expo Go. Turn them off server-wide with `TAPPAY_PUSH_ENABLED=false`.
+- **App lock**: Settings, Security. Asks for fingerprint, face or the phone's screen lock when the owner opens the app and after 30 seconds in the background. Staff and customer phones are not locked. Phone app only.
+- **Languages**: English, Hindi, Telugu and Arabic (right-to-left). Settings, Language. The main screens are translated; the rest are still English. The translations were drafted by Claude and need a native speaker's review before launch. On a phone, switching to or from Arabic changes the layout direction after the app is closed and reopened.
+- **GST and accounting**: Settings, GST and accounting. Add the shop's GSTIN and the GST rate included in prices; paid receipts then get a printable tax invoice (CGST and SGST split, counter sale in one state). Sales export gives a CSV of payments for the accountant. Not tax advice.
+- **Daily summary email**: sent after 03:00 UTC for the previous UTC day, only on days with sales, once per shop, when Postal is set up. Owners can switch it off in Notifications.

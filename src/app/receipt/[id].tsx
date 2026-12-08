@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Linking, Platform, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Receipt } from '../../lib/api';
 import { formatMinor } from '../../lib/money';
+import { useI18n } from '../../lib/i18n';
 import { useSession } from '../../lib/session';
 import { Button, colors } from '../../lib/ui';
 
@@ -11,12 +12,15 @@ import { Button, colors } from '../../lib/ui';
 export default function ReceiptScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { api } = useSession();
+  const { t } = useI18n();
+  const [gst, setGst] = useState(false);
   const [r, setR] = useState<Receipt | null>(null);
   const [to, setTo] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState('');
 
+  useEffect(() => { api!.merchant().then((m) => setGst(m.gst_rate_bps !== null)).catch(() => {}); }, [api]);
   useEffect(() => { api!.receipt(id).then(setR).catch((e) => setErr(e.message)); }, [api, id]);
   if (err && !r) return <View style={s.wrap}><Text style={s.err}>{err}</Text></View>;
   if (!r) return <View style={s.wrap}><Text style={s.mute}>Loading…</Text></View>;
@@ -56,6 +60,7 @@ export default function ReceiptScreen() {
       <Button title="Send by SMS" kind="ghost" disabled={digits.length < 8}
         onPress={() => open(`sms:${to.trim()}${Platform.OS === 'ios' ? '&' : '?'}body=${encodeURIComponent(text)}`)} />
       <Button title="Open receipt to print or save as PDF" kind="ghost" onPress={() => open(r.url)} />
+      {gst && <Button title={t('gstInvoice')} kind="ghost" onPress={() => open(r.url.replace(/\/?$/, '') + '/invoice')} />}
       <Button title="Share another way" kind="ghost" onPress={() => Share.share({ message: text }).catch(() => {})} />
     </ScrollView>
   );
