@@ -1,7 +1,7 @@
 import pytest
 from helpers import auth, pay, simulate
 
-from app import accounts, sms, tap
+from app import accounts, mailer, tap
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import AgentCase
@@ -59,13 +59,23 @@ def test_phone_otp_flow_and_limits(client):
     assert client.post("/v1/me/phone/verify", json={"code": c2}, headers=auth(other)).status_code == 401
 
 
-def test_sms_not_configured_is_reported(client, monkeypatch):
+def test_phone_code_goes_by_email(client, monkeypatch):
+    sent = []
+    t, _ = shop(client, "mail@example.com")
+    monkeypatch.setattr(get_settings(), "auth_dev_codes", False)
+    monkeypatch.setattr(mailer, "send_email", lambda to, subject, text, html, client=None: sent.append((to, text)) or "id")
+    r = client.post("/v1/me/phone/start", json={"phone": "+919876543210"}, headers=auth(t))
+    assert r.status_code == 200 and "dev_code" not in r.json()
+    assert sent[0][0] == "mail@example.com" and "+919876543210" in sent[0][1]
+    code = sent[0][1].split(" is ")[1].split(".")[0]
+    assert client.post("/v1/me/phone/verify", json={"code": code}, headers=auth(t)).json()["phone_verified"] is True
+
+
+def test_email_not_configured_is_reported(client, monkeypatch):
     t, _ = shop(client, "c@example.com")
     monkeypatch.setattr(get_settings(), "auth_dev_codes", False)
     r = client.post("/v1/me/phone/start", json={"phone": "+919876543210"}, headers=auth(t))
-    assert r.status_code == 503 and r.json()["error"]["code"] == "sms_not_configured"
-    with pytest.raises(sms.SmsError):
-        sms.send_sms("+919876543210", "x")
+    assert r.status_code == 503 and r.json()["error"]["code"] == "email_not_configured"
 
 
 # ---- the agent: it recommends, a person decides ----------------------------------------------------
@@ -175,7 +185,7 @@ def test_claude_can_raise_risk_but_never_lower_it_and_sees_no_personal_data(monk
     fake = FakeClient('Sure: {"raise_risk": true, "reasons": ["Brand new account with a company-like name"]}')
     monkeypatch.setattr(tap.httpx, "Client", lambda **k: fake)
     out = tap._assess("payout_verify", features)
-    assert out["risk"] == "medium" and out["decider"] == "rules+claude" and out["recommendation"] == "escalate"
+    assert out["risk"] == "medium" and out["decider"] == "rules+model" and out["recommendation"] == "escalate"
     assert out["reasons"][-1].startswith("Claude: ")
     sent = fake.sent["messages"][0]["content"]
     assert "@" not in sent and "owner" in sent  # only computed features, no names or addresses
@@ -185,3 +195,26 @@ def test_claude_can_raise_risk_but_never_lower_it_and_sees_no_personal_data(monk
     monkeypatch.setattr(tap.httpx, "Client", lambda **k: FakeClient("I cannot do that"))
     r = tap._assess("payout_verify", features)
     assert r["risk"] == "low" and r["decider"] == "rules"
+
+
+def test_open_model_through_openai_compatible_server(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "tap_llm_enabled", True)
+    monkeypatch.setattr(s, "tap_llm_provider", "openai")
+    monkeypatch.setattr(s, "tap_llm_url", "http://models.local:11434/v1/")
+    monkeypatch.setattr(s, "anthropic_api_key", "")
+    seen = {}
+
+    class R:
+        def json(self): return {"choices": [{"message": {"content": '{"raise_risk": true, "reasons": ["Odd pattern"]}'}}]}
+
+    class C:
+        def post(self, url, headers=None, json=None):
+            seen["url"] = url
+            return R()
+    monkeypatch.setattr(tap.httpx, "Client", lambda **k: C())
+    f = {"payout": "upi", "holder_name_match": 1.0, "owner_phone_verified": True, "account_age_days": 40, "declined_ratio": 0,
+         "payments_30d": 0, "needs_review": 0, "company": False, "owner_name_on_file": True, "payout_status": "submitted"}
+    out = tap._assess("payout_verify", f)
+    assert seen["url"] == "http://models.local:11434/v1/chat/completions"
+    assert out["risk"] == "medium" and out["reasons"][-1] == "Open model: Odd pattern"

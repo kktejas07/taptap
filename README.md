@@ -137,4 +137,6 @@ Tap is an agent inside the admin dashboard. It audits new payout details and sho
 - Rejecting a payout marks it "needs correction". Rejecting a shop audit pauses the shop.
 - Approving a payout is an internal review, not proof of account ownership. Add a bank penny-drop (for example Razorpay) for that.
 
-Phone check: `POST /v1/me/phone/start` and `/verify` (E.164 numbers). Real SMS needs `TAPPAY_SMS_URL`, `TAPPAY_SMS_API_KEY`, `TAPPAY_SMS_FROM`. Without them the API answers `sms_not_configured` (dev codes work when `TAPPAY_AUTH_DEV_CODES=true`).
+Phone check: `POST /v1/me/phone/start` and `/verify` (E.164 numbers). The code is emailed through Postal, not sent by SMS, so it confirms the owner can read that email, not that they hold the phone. Dev codes work when `TAPPAY_AUTH_DEV_CODES=true`.
+
+Open model instead of Claude: set `TAPPAY_TAP_LLM_ENABLED=true`, `TAPPAY_TAP_LLM_PROVIDER=openai`, `TAPPAY_TAP_LLM_URL` (an OpenAI-compatible server such as Ollama or vLLM) and `TAPPAY_TAP_MODEL`. Same rules: numbers only, can only raise risk.

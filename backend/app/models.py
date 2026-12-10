@@ -291,7 +291,7 @@ class AgentCase(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending_human", index=True)  # pending_human | approved | rejected | superseded
     risk: Mapped[str] = mapped_column(String(10))  # low | medium | high
     recommendation: Mapped[str] = mapped_column(String(10))  # approve | reject | escalate
-    decider: Mapped[str] = mapped_column(String(20), default="rules")  # rules | rules+claude
+    decider: Mapped[str] = mapped_column(String(20), default="rules")  # rules | rules+model
     reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
     evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     history: Mapped[list | None] = mapped_column(JSON, nullable=True)

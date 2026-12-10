@@ -28,7 +28,7 @@ export default function Profile() {
   }
   async function sendCode() {
     setBusy(true); setErr(''); setMsg('');
-    try { const r = await api!.startPhone(phone.trim()); setSent(true); setHint(r.dev_code ? `Test code: ${r.dev_code}` : 'We sent a code by SMS.'); }
+    try { const r = await api!.startPhone(phone.trim()); setSent(true); setHint(r.dev_code ? `Test code: ${r.dev_code}` : 'We emailed you a code.'); }
     catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }
   async function checkCode() {
@@ -50,7 +50,7 @@ export default function Profile() {
       <Text style={form.section}>Phone number</Text>
       {phoneOk ? <Text style={form.ok}>Verified: {phoneOk}</Text> : (
         <>
-          <Text style={form.mute}>Verify your phone so payouts can be approved faster. Use the country code, like +91.</Text>
+          <Text style={form.mute}>Add your phone number. We email you a code to confirm it. Use the country code, like +91.</Text>
           <Field label="Phone with country code" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="+91 98765 43210" />
           {!sent ? <Button title="Send code" kind="ghost" onPress={sendCode} busy={busy} disabled={phone.trim().length < 6} /> : (
             <>

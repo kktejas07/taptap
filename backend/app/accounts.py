@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import admin, limits, mailer, service, sms, tap, tax
+from . import admin, limits, mailer, phone as phonefmt, service, tap, tax
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import get_db
@@ -211,7 +211,7 @@ def phone_start(body: PhoneStart, request: Request, p: Principal = Depends(requi
     rate_limit(request, "phone_start", 10, 60)
     user = current_user(db, p)
     phone = body.phone.strip().replace(" ", "")
-    if not sms.is_phone(phone):
+    if not phonefmt.is_phone(phone):
         raise ApiError(422, "invalid_phone", "Enter the number with its country code, like +919876543210")
     taken = db.scalar(select(User).where(User.phone == phone, User.phone_verified_at.is_not(None), User.id != user.id, User.deleted_at.is_(None)))
     if taken:
@@ -225,9 +225,14 @@ def phone_start(body: PhoneStart, request: Request, p: Principal = Depends(requi
         out["dev_code"] = code
     else:
         try:
-            sms.send_sms(phone, f"Your Tap Tap code is {code}. It works for 10 minutes. Never share it with anyone.")
-        except sms.SmsError as exc:
-            raise ApiError(503 if exc.code == "sms_not_configured" else 502, exc.code, "We could not send the text message. Try again shortly.") from exc
+            mailer.send_email(
+                user.email, "Your Tap Tap phone confirmation code",
+                f"Your code to confirm the phone number {phone} is {code}. It works for 10 minutes.\n\nTap Tap staff will never ask you for this code.",
+                f'<div style="font-family:Roboto,Arial,sans-serif;color:#0F1A3D"><p>Your code to confirm {phone} is</p>'
+                f'<p style="font-size:36px;font-weight:900;letter-spacing:6px;margin:8px 0">{code}</p>'
+                f'<p>It works for 10 minutes. Tap Tap staff will never ask you for this code.</p></div>')
+        except mailer.MailError as exc:
+            raise ApiError(503 if exc.code == "email_not_configured" else 502, exc.code, "We could not send the email. Try again shortly.") from exc
     db.add(PhoneCode(user_id=user.id, phone=phone, code_hash=_code_hash(f"{user.id}:{phone}", code), expires_at=utcnow() + CODE_TTL))
     db.commit()
     return out

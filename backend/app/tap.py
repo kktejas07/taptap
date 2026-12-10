@@ -68,7 +68,7 @@ def rules(kind: str, f: dict) -> dict:
     pts, why = 0, []
     if kind == "payout_verify":
         if not f["owner_phone_verified"]:
-            pts += 1; why.append("Owner's phone number is not verified.")
+            pts += 1; why.append("Owner's phone number is not confirmed.")
         r = f["holder_name_match"]
         if r is None:
             pts += 1; why.append("Owner's name is not on file, so the account holder's name cannot be compared.")
@@ -104,21 +104,29 @@ def rules(kind: str, f: dict) -> dict:
 def claude_opinion(kind: str, features: dict, client: httpx.Client | None = None) -> dict | None:
     """Optional second opinion. Returns {"raise_risk": bool, "reasons": [..]} or None (off, unreachable, or unreadable)."""
     s = get_settings()
-    if not (s.tap_llm_enabled and s.anthropic_api_key):
+    openai = s.tap_llm_provider == "openai"
+    if not s.tap_llm_enabled or not (openai or s.anthropic_api_key):
         return None
     prompt = ("You audit a payments platform's merchants. Given these computed features (no personal data), say whether anything "
               "looks risky that simple rules would miss. Reply with JSON only: "
               '{"raise_risk": true|false, "reasons": ["short plain sentence", ...]} with at most 3 reasons.\n'
               f"Task: {kind}\nFeatures: {json.dumps(features)}")
     try:
-        r = (client or httpx.Client(timeout=30)).post(
-            "https://api.anthropic.com/v1/messages",
-            headers={"x-api-key": s.anthropic_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-            json={"model": s.tap_model, "max_tokens": 400, "messages": [{"role": "user", "content": prompt}]})
-        text = r.json()["content"][0]["text"]
+        http = client or httpx.Client(timeout=60)
+        if openai:  # open model behind an OpenAI-compatible server
+            hdr = {"content-type": "application/json", **({"authorization": f"Bearer {s.tap_llm_api_key}"} if s.tap_llm_api_key else {})}
+            r = http.post(s.tap_llm_url.rstrip("/") + "/chat/completions", headers=hdr,
+                          json={"model": s.tap_model, "max_tokens": 400, "temperature": 0, "messages": [{"role": "user", "content": prompt}]})
+            text = r.json()["choices"][0]["message"]["content"]
+        else:
+            r = http.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={"x-api-key": s.anthropic_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                json={"model": s.tap_model, "max_tokens": 400, "messages": [{"role": "user", "content": prompt}]})
+            text = r.json()["content"][0]["text"]
         data = json.loads(text[text.index("{"): text.rindex("}") + 1])
         reasons = [str(x)[:200] for x in (data.get("reasons") or [])][:3]
-        return {"raise_risk": bool(data.get("raise_risk")), "reasons": reasons}
+        return {"raise_risk": bool(data.get("raise_risk")), "reasons": reasons, "who": "Claude" if not openai else "Open model"}
     except Exception:
         return None
 
@@ -128,8 +136,8 @@ def _assess(kind: str, features: dict) -> dict:
     op = claude_opinion(kind, features)
     decider = "rules"
     if op:
-        decider = "rules+claude"
-        out["reasons"] += [f"Claude: {x}" for x in op["reasons"]]
+        decider = "rules+model"
+        out["reasons"] += [f"{op['who']}: {x}" for x in op["reasons"]]
         if op["raise_risk"] and out["risk"] != "high":
             out["risk"] = LEVELS[LEVELS.index(out["risk"]) + 1]  # raise only, never lower
     return {**out, "recommendation": RECOMMEND[out["risk"]], "decider": decider}

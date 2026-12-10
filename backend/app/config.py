@@ -15,11 +15,12 @@ class Settings(BaseSettings):
     # Comma-separated emails allowed to open the admin dashboard (signed in with the normal emailed code).
     admin_emails: str = ""
     # SMS for phone checks: a generic HTTPS gateway (POST json {to, from, text} with a bearer key). Adapt sms.py to your vendor.
-    sms_url: str = ""
-    sms_api_key: str = ""
-    sms_from: str = ""
     # The Tap agent decides with fixed rules. Optionally Claude can add a second opinion that can only raise risk.
     tap_llm_enabled: bool = False
+    # "anthropic" (Claude API) or "openai": any OpenAI-compatible server, such as a self-hosted open model on Ollama or vLLM.
+    tap_llm_provider: str = "anthropic"
+    tap_llm_url: str = "http://localhost:11434/v1"
+    tap_llm_api_key: str = ""
     anthropic_api_key: str = ""
     tap_model: str = "claude-sonnet-5-5"
     # "mock": every country and method routes to the mock adapter (local dev, app testing)
