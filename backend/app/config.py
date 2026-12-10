@@ -14,6 +14,20 @@ class Settings(BaseSettings):
     admin_token: str = "dev-admin-token"
     # Comma-separated emails allowed to open the admin dashboard (signed in with the normal emailed code).
     admin_emails: str = ""
+    # SMS for phone checks: a generic HTTPS gateway (POST json {to, from, text} with a bearer key). Adapt sms.py to your vendor.
+    # The Tap agent decides with fixed rules. Optionally Claude can add a second opinion that can only raise risk.
+    # Document checking: a vision model YOU host (OpenAI-compatible, for example Qwen2.5-VL on vLLM or Ollama). Images never go anywhere else.
+    doc_check_enabled: bool = False
+    doc_llm_url: str = ""
+    doc_llm_api_key: str = ""
+    doc_model: str = "qwen2.5vl"
+    tap_llm_enabled: bool = False
+    # "anthropic" (Claude API) or "openai": any OpenAI-compatible server, such as a self-hosted open model on Ollama or vLLM.
+    tap_llm_provider: str = "anthropic"
+    tap_llm_url: str = "http://localhost:11434/v1"
+    tap_llm_api_key: str = ""
+    anthropic_api_key: str = ""
+    tap_model: str = "claude-sonnet-5-5"
     # "mock": every country and method routes to the mock adapter (local dev, app testing)
     # "live": routes to Stripe / PhonePe by country and method
     provider_mode: str = "mock"

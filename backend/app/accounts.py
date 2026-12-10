@@ -5,6 +5,7 @@ Staff phones join with a one-time code the owner shows them and get a device key
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import secrets
@@ -17,12 +18,12 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import admin, limits, mailer, service, tax
+from . import admin, kyc, limits, mailer, phone as phonefmt, service, tap, tax
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import get_db
 from .errors import ApiError
-from .models import ApiKey, JoinCode, LoginCode, Merchant, Tenant, User, as_utc, utcnow
+from .models import ApiKey, JoinCode, LoginCode, Merchant, PhoneCode, Tenant, User, as_utc, utcnow
 from .schemas import merchant_dict
 
 router = APIRouter(prefix="/v1")
@@ -75,6 +76,7 @@ def current_user(db: Session, p: Principal) -> User:
 
 def user_dict(u: User) -> dict:
     return {"id": u.id, "email": u.email, "name": u.name, "has_pin": bool(u.pin_hash),
+            "phone_verified": bool(u.phone_verified_at), "phone_masked": (u.phone[:3] + "•••••" + u.phone[-2:]) if u.phone_verified_at and u.phone else None,
             "notifications": u.notifications or DEFAULT_NOTIFICATIONS}
 
 
@@ -197,6 +199,64 @@ def me(p: Principal = Depends(require_principal), db: Session = Depends(get_db))
     return {"role": "owner", "user": {**user_dict(user), "is_admin": admin.is_admin_email(user.email)}, "merchant": merchant_dict(live[0]) if live else None}
 
 
+class PhoneStart(BaseModel):
+    phone: str = Field(min_length=5, max_length=20, description="With country code, e.g. +919876543210")
+
+
+class PhoneVerify(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+@router.post("/me/phone/start")
+def phone_start(body: PhoneStart, request: Request, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    rate_limit(request, "phone_start", 10, 60)
+    user = current_user(db, p)
+    phone = body.phone.strip().replace(" ", "")
+    if not phonefmt.is_phone(phone):
+        raise ApiError(422, "invalid_phone", "Enter the number with its country code, like +919876543210")
+    taken = db.scalar(select(User).where(User.phone == phone, User.phone_verified_at.is_not(None), User.id != user.id, User.deleted_at.is_(None)))
+    if taken:
+        raise ApiError(409, "phone_in_use", "That number is already verified on another account")
+    recent = db.scalar(select(func.count(PhoneCode.id)).where(PhoneCode.user_id == user.id, PhoneCode.created_at > utcnow() - timedelta(hours=1))) or 0
+    if recent >= MAX_CODES_PER_HOUR:
+        raise ApiError(429, "too_many_codes", "Too many codes requested. Try again in an hour.")
+    code = _digits(6)
+    out: dict = {"sent": True, "expires_in_seconds": int(CODE_TTL.total_seconds())}
+    if get_settings().auth_dev_codes:
+        out["dev_code"] = code
+    else:
+        try:
+            mailer.send_email(
+                user.email, "Your Tap Tap phone confirmation code",
+                f"Your code to confirm the phone number {phone} is {code}. It works for 10 minutes.\n\nTap Tap staff will never ask you for this code.",
+                f'<div style="font-family:Roboto,Arial,sans-serif;color:#0F1A3D"><p>Your code to confirm {phone} is</p>'
+                f'<p style="font-size:36px;font-weight:900;letter-spacing:6px;margin:8px 0">{code}</p>'
+                f'<p>It works for 10 minutes. Tap Tap staff will never ask you for this code.</p></div>')
+        except mailer.MailError as exc:
+            raise ApiError(503 if exc.code == "email_not_configured" else 502, exc.code, "We could not send the email. Try again shortly.") from exc
+    db.add(PhoneCode(user_id=user.id, phone=phone, code_hash=_code_hash(f"{user.id}:{phone}", code), expires_at=utcnow() + CODE_TTL))
+    db.commit()
+    return out
+
+
+@router.post("/me/phone/verify")
+def phone_verify(body: PhoneVerify, request: Request, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    rate_limit(request, "phone_verify", 20, 60)
+    user = current_user(db, p)
+    row = db.scalar(select(PhoneCode).where(PhoneCode.user_id == user.id, PhoneCode.used.is_(False)).order_by(PhoneCode.created_at.desc()).limit(1))
+    bad = ApiError(401, "invalid_code", "That code is wrong or has expired. Ask for a new one.")
+    if not row or as_utc(row.expires_at) < utcnow() or row.attempts >= MAX_CODE_ATTEMPTS:
+        raise bad
+    row.attempts += 1
+    if not hmac.compare_digest(row.code_hash, _code_hash(f"{user.id}:{row.phone}", body.code)):
+        db.commit()
+        raise bad
+    row.used = True
+    user.phone, user.phone_verified_at = row.phone, utcnow()
+    db.commit()
+    return user_dict(user)
+
+
 @router.patch("/me")
 def me_update(body: MeUpdate, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
     user = current_user(db, p)
@@ -232,6 +292,7 @@ def me_delete(body: DeleteAccount, p: Principal = Depends(require_principal), db
     for k in db.scalars(select(ApiKey).where(ApiKey.tenant_id == p.tenant.id)).all():
         k.revoked = True
     user.email, user.name, user.pin_hash, user.notifications = f"deleted+{user.id}@deleted.invalid", None, None, None
+    user.phone, user.phone_verified_at = None, None
     user.deleted_at = utcnow()
     db.commit()
     return {"deleted": True}
@@ -264,6 +325,34 @@ class MerchantUpdate(BaseModel):
     bank: Bank | None = None
 
 
+class DocumentIn(BaseModel):
+    doc_type: str = Field(pattern="^(aadhaar|pan|passport)$")
+    image_base64: str = Field(min_length=100, max_length=9_000_000)
+    consent: bool
+
+
+@router.post("/merchants/{merchant_id}/documents")
+def submit_document(merchant_id: str, body: DocumentIn, request: Request, p: Principal = Depends(require_secret), db: Session = Depends(get_db)):
+    """The image is read in memory and thrown away. Only the checked result goes to a person for review."""
+    rate_limit(request, "documents", 5, 3600)
+    m = merchant_for(db, p, merchant_id)
+    if not body.consent:
+        raise ApiError(422, "consent_required", "You need to agree to the document check first")
+    try:
+        data = base64.b64decode(body.image_base64, validate=True)
+    except Exception:
+        raise ApiError(422, "invalid_image", "That image could not be read") from None
+    mime = kyc.sniff(data)
+    if not mime or len(data) > kyc.MAX_BYTES:
+        raise ApiError(422, "invalid_image", "Send a JPEG or PNG photo under 6 MB")
+    read = kyc.read_document(data, mime)
+    del data
+    owner = current_user(db, p) if p.is_owner else None
+    feats = kyc.features(body.doc_type, read, owner.name if owner else None, m.name)
+    tap.open_document_case(db, m, feats, utcnow())
+    return {"received": True, "message": "Thanks. Your document is waiting for a review."}
+
+
 @router.patch("/merchants/{merchant_id}")
 def merchant_update(merchant_id: str, body: MerchantUpdate, p: Principal = Depends(require_secret), db: Session = Depends(get_db)):
     m = merchant_for(db, p, merchant_id)
@@ -293,6 +382,8 @@ def merchant_update(merchant_id: str, body: MerchantUpdate, p: Principal = Depen
             m.bank_upi, m.bank_last4, m.bank_code = None, body.bank.account_number[-4:], body.bank.code.strip().upper()
         m.bank_status = "submitted"
     db.commit()
+    if body.bank:
+        tap.on_payout_submitted(db, m)  # Tap looks at it and waits for a person; nothing changes by itself
     return merchant_dict(m)
 
 

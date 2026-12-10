@@ -126,3 +126,23 @@ Not built yet: bank verification and payouts (these go through the payment provi
 
 - **Who receives money**: sign-up now asks "You are a" cab or auto driver, shopkeeper, mall or large store, cafe, or other. In India the payout step defaults to just a **UPI ID**; a bank account works too (and is the only way outside India).
 - **Admin dashboard**: Settings, Admin dashboard (also at `/admin` on the web app). Shows active and paused shops, payments that need a check, average rating, 14-day volume, and every shop with its 30-day volume and payout status. A shop can be paused and resumed (a paused shop cannot take new payments). Only emails in `TAPPAY_ADMIN_EMAILS` (comma-separated) can open it, using the normal emailed sign-in code. Staff phones and secret keys can never be admins.
+
+## Tap, the audit agent (new)
+
+Tap is an agent inside the admin dashboard. It audits new payout details and shops that look risky, then **recommends**. It never changes anything by itself: a person on the admin list approves or rejects every case.
+
+- Cases: `payout_verify` (opened when a bank or UPI ID is saved) and `shop_audit` (opened by "Run audit now" for shops with risky signals).
+- Decider: fixed rules always run. Optionally Claude gives a second opinion (`TAPPAY_TAP_LLM_ENABLED=true`, `ANTHROPIC_API_KEY`, `TAPPAY_TAP_MODEL`). Claude only sees computed numbers (no names, emails, phones or account numbers) and can only raise risk, never lower it.
+- Guards: an admin cannot decide a case about their own shop; going against Tap needs a written note; approving stale payout details is refused; changing payout details withdraws the old case.
+- Rejecting a payout marks it "needs correction". Rejecting a shop audit pauses the shop.
+- Approving a payout is an internal review, not proof of account ownership. Add a bank penny-drop (for example Razorpay) for that.
+
+Document check (`POST /v1/merchants/{id}/documents`, app screen "ID check"): a person photographs a PAN, Aadhaar or passport. A vision model **you host** (`TAPPAY_DOC_CHECK_ENABLED=true`, `TAPPAY_DOC_LLM_URL` for an OpenAI-compatible server such as vLLM or Ollama running for example Qwen2.5-VL, `TAPPAY_DOC_MODEL`) reads it. Local code then checks the number format and checksum (Aadhaar Verhoeff, PAN pattern) and compares the name, and Tap opens a case for an admin.
+- The photo lives in memory for one request. It is not written to disk, the database or logs, and it is never sent anywhere except your own model server.
+- Kept: document type, the last 4 characters of the number, and the check results. Not kept: the image, the full number, the name read from it.
+- The model's reading is untrusted. Text inside a photo cannot change a result; the model only supplies fields to fixed checks, and a person approves or rejects. This is a consistency check, not proof of identity. For real verification (DigiLocker, face liveness) use a KYC vendor.
+- The owner must tick consent first. Confirm retention and Aadhaar handling rules with a lawyer before launch.
+
+Phone check: `POST /v1/me/phone/start` and `/verify` (E.164 numbers). The code is emailed through Postal, not sent by SMS, so it confirms the owner can read that email, not that they hold the phone. Dev codes work when `TAPPAY_AUTH_DEV_CODES=true`.
+
+Open model instead of Claude: set `TAPPAY_TAP_LLM_ENABLED=true`, `TAPPAY_TAP_LLM_PROVIDER=openai`, `TAPPAY_TAP_LLM_URL` (an OpenAI-compatible server such as Ollama or vLLM) and `TAPPAY_TAP_MODEL`. Same rules: numbers only, can only raise risk.

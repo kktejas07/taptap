@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import type { AdminOverview, AdminReview, AdminShop } from '../lib/api';
+import type { AdminOverview, AdminReview, AdminShop, TapCase } from '../lib/api';
 import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
 import { Button, Field, colors, form } from '../lib/ui';
@@ -46,6 +46,7 @@ export default function Admin() {
         <Stat label="Need a check" value={String(ov?.needs_review ?? '–')} warn={!!ov?.needs_review} />
         <Stat label="Average rating" value={ov?.avg_rating ? ov.avg_rating.toFixed(1) : '–'} />
       </View>
+      <TapPanel />
       <Text style={form.section}>Last 14 days</Text>
       <View style={form.card}>
         {Object.keys(totals).length === 0 && <Text style={[form.mute, { paddingVertical: 14 }]}>No payments yet.</Text>}
@@ -82,6 +83,65 @@ export default function Admin() {
       </View>
       <Button title="Refresh" kind="ghost" onPress={() => load(q)} />
     </ScrollView>
+  );
+}
+
+/** Tap, the audit agent. It reads the numbers and recommends; nothing changes until a person here decides. */
+function TapPanel() {
+  const { api } = useSession();
+  const [cases, setCases] = useState<TapCase[]>([]);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try { setCases(await api!.tapCases()); } catch (e: any) { setErr(e.message ?? 'Could not load Tap'); }
+  }, [api]);
+  useEffect(() => {
+    let live = true;
+    api!.tapCases().then((c) => { if (live) setCases(c); }).catch((e: any) => { if (live) setErr(e.message ?? 'Could not load Tap'); });
+    return () => { live = false; };
+  }, [api]);
+
+  async function run() {
+    setBusy(true); setErr(''); setMsg('');
+    try { const r = await api!.tapRun(); setMsg(r.opened ? `Tap opened ${r.opened} new case${r.opened === 1 ? '' : 's'}.` : 'Tap found nothing new.'); await load(); }
+    catch (e: any) { setErr(e.message ?? 'Could not run the audit'); } finally { setBusy(false); }
+  }
+  async function decide(c: TapCase, decision: 'approve' | 'reject') {
+    setErr(''); setMsg('');
+    try { await api!.tapDecide(c.id, decision, notes[c.id] ?? ''); setMsg(decision === 'approve' ? 'Approved.' : 'Rejected.'); await load(); }
+    catch (e: any) { setErr(e.message ?? 'Could not save your decision'); await load(); }
+  }
+  const tone = (r: string) => (r === 'high' ? colors.bad : r === 'medium' ? '#B7791F' : colors.ok);
+
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={form.section}>Tap agent: needs your approval</Text>
+      <Text style={form.mute}>Tap checks payouts and shops and gives a recommendation. It never changes anything by itself. You decide.</Text>
+      {!!msg && <Text style={form.ok}>{msg}</Text>}
+      {!!err && <Text style={form.err}>{err}</Text>}
+      <Button title="Run audit now" kind="ghost" onPress={run} busy={busy} />
+      <View style={form.card}>
+        {cases.length === 0 && <Text style={[form.mute, { paddingVertical: 14 }]}>No cases waiting.</Text>}
+        {cases.map((c, i) => (
+          <View key={c.id} style={[{ paddingVertical: 12, gap: 6 }, i < cases.length - 1 && { borderBottomWidth: 1, borderBottomColor: colors.line }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}>
+              <Text style={{ fontWeight: '800', fontSize: 16, color: colors.ink, flexShrink: 1 }}>{c.shop}</Text>
+              <Text style={{ fontWeight: '800', color: tone(c.risk) }}>{c.risk.toUpperCase()} risk</Text>
+            </View>
+            <Text style={form.mute}>{c.kind === 'payout_verify' ? 'Check payout details' : c.kind === 'document_check' ? 'Check ID document' : 'Shop audit'} · Tap suggests: {c.recommendation === 'escalate' ? 'look closely' : c.recommendation}{c.decider === 'rules+model' ? ' (with a second opinion)' : ''}</Text>
+            {c.reasons.map((r, j) => <Text key={j} style={{ color: colors.ink }}>• {r}</Text>)}
+            <Field label="Your note (needed if you go against Tap)" value={notes[c.id] ?? ''} onChangeText={(v) => setNotes((n) => ({ ...n, [c.id]: v }))} />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}><Button title={c.kind === 'payout_verify' ? 'Approve payout' : c.kind === 'document_check' ? 'ID looks fine' : 'Keep active'} onPress={() => decide(c, 'approve')} /></View>
+              <View style={{ flex: 1 }}><Button title={c.kind === 'payout_verify' ? 'Reject payout' : c.kind === 'document_check' ? 'Reject ID' : 'Pause shop'} kind="ghost" onPress={() => decide(c, 'reject')} /></View>
+            </View>
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 
