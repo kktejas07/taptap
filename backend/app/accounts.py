@@ -13,11 +13,11 @@ from collections import defaultdict, deque
 from datetime import datetime, time as dtime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import limits, mailer, service, tax
+from . import admin, limits, mailer, service, tax
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import get_db
@@ -194,7 +194,7 @@ def me(p: Principal = Depends(require_principal), db: Session = Depends(get_db))
     user = current_user(db, p)
     merchants = db.scalars(select(Merchant).where(Merchant.tenant_id == p.tenant.id).order_by(Merchant.created_at)).all()
     live = [m for m in merchants if m.status != "closed"]
-    return {"role": "owner", "user": user_dict(user), "merchant": merchant_dict(live[0]) if live else None}
+    return {"role": "owner", "user": {**user_dict(user), "is_admin": admin.is_admin_email(user.email)}, "merchant": merchant_dict(live[0]) if live else None}
 
 
 @router.patch("/me")
@@ -228,7 +228,7 @@ def me_delete(body: DeleteAccount, p: Principal = Depends(require_principal), db
         raise ApiError(422, "confirm_required", 'Type DELETE to confirm')
     for m in db.scalars(select(Merchant).where(Merchant.tenant_id == p.tenant.id)).all():
         m.status = "closed"
-        m.address = m.tax_id = m.bank_holder = m.bank_last4 = m.bank_code = m.bank_status = None
+        m.address = m.tax_id = m.bank_holder = m.bank_last4 = m.bank_code = m.bank_upi = m.bank_status = None
     for k in db.scalars(select(ApiKey).where(ApiKey.tenant_id == p.tenant.id)).all():
         k.revoked = True
     user.email, user.name, user.pin_hash, user.notifications = f"deleted+{user.id}@deleted.invalid", None, None, None
@@ -239,9 +239,19 @@ def me_delete(body: DeleteAccount, p: Principal = Depends(require_principal), db
 
 # ---- Shop profile -------------------------------------------------------------------------------
 class Bank(BaseModel):
+    """Where payouts go: a bank account, or (India) just a UPI ID."""
     holder: str = Field(min_length=2, max_length=120)
-    account_number: str = Field(pattern=r"^\d{6,20}$")
-    code: str = Field(min_length=4, max_length=20, description="IFSC in India, routing number in the US")
+    account_number: str | None = Field(default=None, pattern=r"^\d{6,20}$")
+    code: str | None = Field(default=None, min_length=4, max_length=20, description="IFSC in India, routing number in the US")
+    upi_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,30}$", description="For example name@okhdfcbank")
+
+    @model_validator(mode="after")
+    def _one_way_to_be_paid(self):
+        if self.upi_id and (self.account_number or self.code):
+            raise ValueError("Give either a UPI ID or a bank account, not both")
+        if not self.upi_id and not (self.account_number and self.code):
+            raise ValueError("Give a UPI ID, or an account number with its code")
+        return self
 
 
 class MerchantUpdate(BaseModel):
@@ -274,8 +284,14 @@ def merchant_update(merchant_id: str, body: MerchantUpdate, p: Principal = Depen
             m.gst_rate_bps = body.gst_rate_bps
     if body.bank:
         # Only what is needed to show "account ending 4821"; the full number is not stored.
-        m.bank_holder, m.bank_last4 = body.bank.holder.strip(), body.bank.account_number[-4:]
-        m.bank_code, m.bank_status = body.bank.code.strip().upper(), "submitted"
+        if body.bank.upi_id and m.country != "IN":
+            raise ApiError(422, "upi_india_only", "UPI payouts are for shops in India")
+        m.bank_holder = body.bank.holder.strip()
+        if body.bank.upi_id:
+            m.bank_upi, m.bank_last4, m.bank_code = body.bank.upi_id.strip().lower(), None, None
+        else:
+            m.bank_upi, m.bank_last4, m.bank_code = None, body.bank.account_number[-4:], body.bank.code.strip().upper()
+        m.bank_status = "submitted"
     db.commit()
     return merchant_dict(m)
 

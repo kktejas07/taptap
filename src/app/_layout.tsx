@@ -1,6 +1,9 @@
 import React from 'react';
 import { Redirect, Stack, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { I18nProvider } from '../lib/i18n';
+import { LockGate } from '../lib/lock';
+import { PushAuto } from '../lib/pushAuto';
 import { SessionProvider, useSession } from '../lib/session';
 import { TerminalGate } from '../lib/terminal';
 
@@ -19,8 +22,11 @@ function Gate({ children }: { children: React.ReactNode }) {
 
 export default function Root() {
   return (
+    <I18nProvider>
     <SessionProvider>
       <Gate>
+      <LockGate>
+      <PushAuto />
       <TerminalGate>
       <StatusBar style="dark" />
       <Stack screenOptions={{ headerShadowVisible: false, headerStyle: { backgroundColor: '#F5F6FA' }, headerTintColor: '#0F1A3D', contentStyle: { backgroundColor: '#F5F6FA' } }}>
@@ -44,6 +50,9 @@ export default function Root() {
         <Stack.Screen name="terms" options={{ title: 'Terms and privacy' }} />
         <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        <Stack.Screen name="admin" options={{ title: 'Admin dashboard' }} />
+        <Stack.Screen name="language" options={{ title: 'Language' }} />
+        <Stack.Screen name="accounting" options={{ title: 'GST and accounting' }} />
         <Stack.Screen name="setup" options={{ title: 'Connect with a token', presentation: 'modal' }} />
         <Stack.Screen name="today" options={{ title: 'Today' }} />
         <Stack.Screen name="history" options={{ title: 'Payments' }} />
@@ -54,7 +63,9 @@ export default function Root() {
         <Stack.Screen name="pay/[id]" options={{ headerShown: false }} />
       </Stack>
       </TerminalGate>
+      </LockGate>
       </Gate>
     </SessionProvider>
+    </I18nProvider>
   );
 }

@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     # Web origins allowed to call the API from a browser, comma separated. Empty = no browser access.
     cors_origin: str = Field(default="", validation_alias=AliasChoices("TAPPAY_CORS_ORIGIN", "CORS_ORIGIN"))
     admin_token: str = "dev-admin-token"
+    # Comma-separated emails allowed to open the admin dashboard (signed in with the normal emailed code).
+    admin_emails: str = ""
     # "mock": every country and method routes to the mock adapter (local dev, app testing)
     # "live": routes to Stripe / PhonePe by country and method
     provider_mode: str = "mock"

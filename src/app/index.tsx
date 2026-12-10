@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiFailure, newIdempotencyKey } from '../lib/api';
 import { formatMinor, toMinor } from '../lib/money';
+import { useI18n } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { Logo } from '../lib/Logo';
 import { Button, colors } from '../lib/ui';
@@ -12,6 +13,7 @@ type Method = 'taptap' | 'upi_qr' | 'card_tap';
 
 export default function Charge() {
   const { ready, config, api } = useSession();
+  const { t } = useI18n();
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<Method>('taptap');
   // The code comes from the scan screen (?code=) unless the shop types over it.
@@ -51,20 +53,20 @@ export default function Charge() {
   return (
     <SafeAreaView style={s.wrap}>
       <View style={s.top}><Logo /><Text style={s.cur}>{config.currency}</Text></View>
-      <Text style={s.label}>Amount to collect</Text>
+      <Text style={s.label}>{t('amountToCollect')}</Text>
       <Text style={[s.amount, !amount && { color: colors.mute }]} accessibilityLabel={`Amount ${amount || '0'}`}>{amount || '0'}</Text>
       <View style={s.row}>
-        <Chip label="Tap Tap" on={method === 'taptap'} onPress={() => setMethod('taptap')} />
-        {config.country === 'IN' && <Chip label="UPI QR" on={method === 'upi_qr'} onPress={() => setMethod('upi_qr')} />}
-        <Chip label="Card tap" on={method === 'card_tap'} onPress={() => setMethod('card_tap')} />
+        <Chip label={t('tapTap')} on={method === 'taptap'} onPress={() => setMethod('taptap')} />
+        {config.country === 'IN' && <Chip label={t('upiQr')} on={method === 'upi_qr'} onPress={() => setMethod('upi_qr')} />}
+        <Chip label={t('cardTap')} on={method === 'card_tap'} onPress={() => setMethod('card_tap')} />
       </View>
       {method === 'taptap' && (
         <TextInput accessibilityLabel="Customer's Tap Tap code" value={payCode} onChangeText={(t) => setPayCode(t.replace(/\D/g, '').slice(0, 6))}
-          keyboardType="number-pad" placeholder="Customer's Tap Tap code (6 digits)" placeholderTextColor="#8A93A8" style={s.code} />
+          keyboardType="number-pad" placeholder={t('customerCode')} placeholderTextColor="#8A93A8" style={s.code} />
       )}
       {method === 'taptap' && (
         <Pressable accessibilityRole="button" onPress={() => router.push('/scan')} style={s.scan}>
-          <Text style={s.scanText}>Scan the customer&apos;s code</Text>
+          <Text style={s.scanText}>{t('scanCode')}</Text>
         </Pressable>
       )}
       <View style={s.pad}>
@@ -76,13 +78,13 @@ export default function Charge() {
         ))}
       </View>
       {offline
-        ? <View style={s.offline}><Text style={s.offTitle}>No internet connection</Text><Text style={s.offText}>Nothing has been charged. Check Wi-Fi or mobile data, then press Charge again. It is safe to retry.</Text></View>
+        ? <View style={s.offline}><Text style={s.offTitle}>{t('noInternet')}</Text><Text style={s.offText}>{t('noInternetHelp')}</Text></View>
         : !!error && <Text style={s.err}>{error}</Text>}
-      <Button title={minor ? `Charge ${formatMinor(minor, config.currency)}` : 'Enter an amount'} onPress={charge} busy={busy} disabled={!minor || (method === 'taptap' && payCode.length !== 6)} />
+      <Button title={minor ? `${t('charge')} ${formatMinor(minor, config.currency)}` : t('enterAmount')} onPress={charge} busy={busy} disabled={!minor || (method === 'taptap' && payCode.length !== 6)} />
       <View style={s.links}>
-        <Button title="Today" kind="ghost" onPress={() => router.push('/today')} style={{ flex: 1 }} />
-        <Button title="Payments" kind="ghost" onPress={() => router.push('/history')} style={{ flex: 1 }} />
-        <Button title="Settings" kind="ghost" onPress={() => router.push('/settings')} style={{ flex: 1 }} />
+        <Button title={t('today')} kind="ghost" onPress={() => router.push('/today')} style={{ flex: 1 }} />
+        <Button title={t('payments')} kind="ghost" onPress={() => router.push('/history')} style={{ flex: 1 }} />
+        <Button title={t('settings')} kind="ghost" onPress={() => router.push('/settings')} style={{ flex: 1 }} />
       </View>
     </SafeAreaView>
   );
@@ -111,7 +113,7 @@ const s = StyleSheet.create({
   cur: { color: colors.mute, fontSize: 15, fontWeight: '600' },
   label: { textAlign: 'center', color: colors.mute, fontSize: 15 },
   amount: { textAlign: 'center', fontSize: 64, fontWeight: '800', color: colors.ink, letterSpacing: -2 },
-  pad: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between' },
+  pad: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', direction: 'ltr' },
   key: { width: '31%', height: 54, borderRadius: 18, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
   keyText: { fontSize: 26, fontWeight: '700', color: colors.ink },
   row: { flexDirection: 'row', gap: 10, justifyContent: 'center' },

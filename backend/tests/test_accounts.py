@@ -71,7 +71,7 @@ def test_owner_sets_up_shop_and_bank(client):
         "bank": {"holder": "Sharma Stores", "account_number": "123456784821", "code": "hdfc0001234"}})
     assert r.status_code == 200
     body = r.json()
-    assert body["bank"] == {"holder": "Sharma Stores", "last4": "4821", "code": "HDFC0001234", "status": "submitted"}
+    assert body["bank"] == {"holder": "Sharma Stores", "last4": "4821", "code": "HDFC0001234", "upi_id": None, "status": "submitted"}
     assert "123456784821" not in r.text and body["business_type"] == "Grocery"
     bad = client.patch(f"/v1/merchants/{m['id']}", headers=auth(token), json={"bank": {"holder": "X Y", "account_number": "12ab", "code": "HDFC"}})
     assert bad.status_code == 422

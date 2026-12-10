@@ -5,7 +5,7 @@ import { useSession } from '../../lib/session';
 import { Button, Field, colors, form } from '../../lib/ui';
 
 const COUNTRIES: [string, string][] = [['IN', 'India'], ['US', 'United States'], ['AE', 'UAE']];
-const TYPES = ['Grocery or kirana', 'Cafe or restaurant', 'Salon', 'Other'];
+const TYPES = ['Cab or auto driver', 'Shopkeeper', 'Mall or large store', 'Cafe or restaurant', 'Other'];
 
 export default function Business() {
   const { api, config, save } = useSession();
@@ -35,13 +35,13 @@ export default function Business() {
   return (
     <ScrollView contentContainerStyle={form.wrap} keyboardShouldPersistTaps="handled">
       <Text style={form.mute}>Step 1 of 2</Text>
-      <Text style={form.h1}>Tell us about your shop</Text>
-      <Field label="Shop name" value={name} onChangeText={setName} placeholder="As customers know it" />
+      <Text style={form.h1}>Who is receiving payments?</Text>
+      <Field label="Name" value={name} onChangeText={setName} placeholder="Shop, vehicle or business name, as customers know it" />
       <Text style={form.label}>Country</Text>
       <Chips options={COUNTRIES} value={country} onChange={setCountry} />
-      <Text style={form.label}>Type of business</Text>
+      <Text style={form.label}>You are a</Text>
       <Chips options={TYPES.map((t) => [t, t] as [string, string])} value={type} onChange={setType} />
-      <Field label="Shop address" value={address} onChangeText={setAddress} placeholder="Street, area, city and postal code" />
+      <Field label="Address (optional for drivers)" value={address} onChangeText={setAddress} placeholder="Street, area, city and postal code" />
       <Field label={country === 'IN' ? 'PAN or GSTIN (optional)' : 'Tax ID (optional)'} value={taxId} onChangeText={setTaxId} autoCapitalize="characters" />
       <Field label="Referral code (optional)" value={referral} onChangeText={setReferral} autoCapitalize="characters" placeholder="From another shop owner" />
       {!!err && <Text style={form.err}>{err}</Text>}

@@ -18,10 +18,10 @@ export class ApiFailure extends Error {
 
 export type Merchant = {
   id: string; name: string; country: string; referral_code: string; business_type: string | null; address: string | null;
-  tax_id: string | null; bank: { holder: string; last4: string; code: string; status: string } | null;
-  staff_charge_limit_minor: number | null; status: string;
+  tax_id: string | null; bank: { holder: string; last4: string | null; code: string | null; upi_id: string | null; status: string } | null;
+  staff_charge_limit_minor: number | null; gst_rate_bps: number | null; status: string;
 };
-export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean> };
+export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean };
 export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null };
 export type Device = { id: string; label: string; added_at: string };
 export type Daily = { currency: string; data: { date: string; payments_captured: number; gross_minor: number; refunded_minor: number; net_minor: number }[] };
@@ -97,6 +97,21 @@ export class TapPayApi {
   sendFeedback = (id: string, body: { rating: number; tags: string[]; note?: string }) =>
     this.call<{ id: string }>(`/v1/payments/${id}/feedback`, { method: 'POST', body: JSON.stringify(body) });
   referral = () => this.call<Referral>(`/v1/merchants/${this.cfg.merchantId}/referral`);
+  registerPush = (token: string, platform: 'android' | 'ios') => this.send<{ registered: boolean }>('POST', '/v1/push_token', { token, platform });
+  unregisterPush = (token: string) => this.send<{ registered: boolean }>('DELETE', `/v1/push_token?token=${encodeURIComponent(token)}`);
+  /** The sales file as text, for the Share sheet or a browser download. */
+  async exportCsv(from: string, to: string): Promise<string> {
+    let res: Response;
+    try {
+      res = await fetch(`${this.cfg.baseUrl.replace(/\/$/, '')}/v1/merchants/${this.cfg.merchantId}/export.csv?from=${from}&to=${to}`, { headers: { Authorization: `Bearer ${this.cfg.deviceToken}` } });
+    } catch { throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.'); }
+    if (!res.ok) { const b = await res.json().catch(() => ({})); throw new ApiFailure(res.status, b?.error?.code ?? 'error', b?.error?.message ?? `Request failed (${res.status})`); }
+    return res.text();
+  }
+  adminOverview = (days = 14) => this.call<AdminOverview>(`/v1/admin/overview?days=${days}`);
+  adminMerchants = (q = '') => this.call<{ data: AdminShop[] }>(`/v1/admin/merchants?q=${encodeURIComponent(q)}`).then((r) => r.data);
+  adminReview = () => this.call<{ data: AdminReview[] }>('/v1/admin/review').then((r) => r.data);
+  adminSetStatus = (id: string, status: 'active' | 'suspended') => this.send<{ id: string; status: string }>('POST', `/v1/admin/merchants/${id}/status`, { status });
   limits = (country: string) => this.call<{ currency: string; no_pin_limit_minor: number | null }>(`/v1/limits?country=${country}`);
 }
 
@@ -117,3 +132,9 @@ export type Receipt = {
 };
 export type Referral = { code: string; currency: string; bonus_minor: number | null; joined: number; qualified: number; owed_minor: number };
 export type WalletRequest = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };
+
+export type AdminOverview = { shops: number; suspended: number; needs_review: number; avg_rating: number | null;
+  days: { date: string; currency: string; payments: number; gross_minor: number }[] };
+export type AdminShop = { id: string; name: string; country: string; business_type: string | null; status: string; payout: 'upi' | 'bank' | null;
+  payout_status: string | null; created_at: string; last_30d_payments: number; last_30d_gross_minor: number };
+export type AdminReview = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };

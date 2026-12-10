@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import accounts, invoices, ledger, limits, mailer, push, service, summary, wallet, webhooks_out
+from . import accounts, admin, invoices, ledger, limits, mailer, push, service, summary, wallet, webhooks_out
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import SessionLocal, engine, ensure_columns, get_db
@@ -78,6 +78,7 @@ if _origins:
 app.include_router(accounts.router)
 app.include_router(wallet.router)
 app.include_router(invoices.router)
+app.include_router(admin.router)
 app.include_router(push.router)
 
 
@@ -205,6 +206,8 @@ def create_payment(body: PaymentCreate, background: BackgroundTasks, request: Re
     merchant = merchant_for(db, p, body.merchant_id)
     if merchant.status == "closed":
         raise ApiError(403, "shop_closed", "This shop's account is closed")
+    if merchant.status == "suspended":
+        raise ApiError(403, "shop_suspended", "This account is paused. Contact Tap Tap support")
     limit = merchant.staff_charge_limit_minor
     if p.is_device and limit and body.amount_minor > limit:
         raise ApiError(403, "over_staff_limit", "This amount is above the limit the owner set for staff phones")
