@@ -5,6 +5,7 @@ Staff phones join with a one-time code the owner shows them and get a device key
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import secrets
@@ -17,7 +18,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import admin, limits, mailer, phone as phonefmt, service, tap, tax
+from . import admin, kyc, limits, mailer, phone as phonefmt, service, tap, tax
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import get_db
@@ -322,6 +323,34 @@ class MerchantUpdate(BaseModel):
     staff_charge_limit_minor: int | None = Field(default=None, ge=0, description="0 removes the limit")
     gst_rate_bps: int | None = Field(default=None, ge=-1, le=4000, description="GST included in prices, in basis points (1800 = 18%). -1 turns GST invoices off")
     bank: Bank | None = None
+
+
+class DocumentIn(BaseModel):
+    doc_type: str = Field(pattern="^(aadhaar|pan|passport)$")
+    image_base64: str = Field(min_length=100, max_length=9_000_000)
+    consent: bool
+
+
+@router.post("/merchants/{merchant_id}/documents")
+def submit_document(merchant_id: str, body: DocumentIn, request: Request, p: Principal = Depends(require_secret), db: Session = Depends(get_db)):
+    """The image is read in memory and thrown away. Only the checked result goes to a person for review."""
+    rate_limit(request, "documents", 5, 3600)
+    m = merchant_for(db, p, merchant_id)
+    if not body.consent:
+        raise ApiError(422, "consent_required", "You need to agree to the document check first")
+    try:
+        data = base64.b64decode(body.image_base64, validate=True)
+    except Exception:
+        raise ApiError(422, "invalid_image", "That image could not be read") from None
+    mime = kyc.sniff(data)
+    if not mime or len(data) > kyc.MAX_BYTES:
+        raise ApiError(422, "invalid_image", "Send a JPEG or PNG photo under 6 MB")
+    read = kyc.read_document(data, mime)
+    del data
+    owner = current_user(db, p) if p.is_owner else None
+    feats = kyc.features(body.doc_type, read, owner.name if owner else None, m.name)
+    tap.open_document_case(db, m, feats, utcnow())
+    return {"received": True, "message": "Thanks. Your document is waiting for a review."}
 
 
 @router.patch("/merchants/{merchant_id}")

@@ -127,7 +127,11 @@ class Merchant(Base):
     bank_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # Payout by UPI ID instead of a bank account (the simplest set-up for a driver or small shop).
     bank_upi: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    bank_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # submitted | verified
+    bank_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # submitted | verified | rejected
+    # Identity document review by a person (the image itself is never stored). reviewed | rejected
+    id_review: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    kyc_doc: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    kyc_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     staff_charge_limit_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # GST rate in basis points (1800 = 18%) the shop's prices include. None = the shop does not issue GST invoices.
     gst_rate_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -286,7 +290,7 @@ class AgentCase(Base):
     admin dashboard approves or rejects, and only then does anything change."""
     __tablename__ = "agent_cases"
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("case"))
-    kind: Mapped[str] = mapped_column(String(20))  # payout_verify | shop_audit
+    kind: Mapped[str] = mapped_column(String(20))  # payout_verify | shop_audit | document_check
     merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="pending_human", index=True)  # pending_human | approved | rejected | superseded
     risk: Mapped[str] = mapped_column(String(10))  # low | medium | high

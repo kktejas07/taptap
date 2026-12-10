@@ -37,6 +37,10 @@
         { "faceIDPermission": "Tap Tap uses Face ID only to unlock the app for the shop owner." }
       ],
       [
+        "expo-image-picker",
+        { "photosPermission": "Tap Tap reads the photo of your ID once to check it. The photo is not kept.", "cameraPermission": "Tap Tap uses the camera to photograph your ID once. The photo is not kept." }
+      ],
+      [
         "expo-notifications",
         { "color": "#2447F9" }
       ],

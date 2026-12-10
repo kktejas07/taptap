@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .errors import ApiError
+from . import kyc
 from .models import AgentCase, Feedback, Merchant, Payment, User, as_utc, utcnow
 
 PAID = ("captured", "partially_refunded", "refunded")
@@ -156,6 +157,22 @@ def _open_case(db: Session, m: Merchant, kind: str, extra: dict | None = None) -
     return case
 
 
+def open_document_case(db: Session, m: Merchant, feats: dict, consented_at: datetime) -> AgentCase:
+    """A new document replaces any earlier unreviewed one. Only checked results are stored, never the image."""
+    for old in db.scalars(select(AgentCase).where(AgentCase.merchant_id == m.id, AgentCase.kind == "document_check", AgentCase.status == "pending_human")):
+        old.status = "superseded"
+        old.history = (old.history or []) + [{"at": utcnow().isoformat(), "who": "tap", "what": "Withdrawn: a newer document was sent"}]
+    a = kyc.rules(feats)
+    rec = RECOMMEND[a["risk"]]
+    case = AgentCase(kind="document_check", merchant_id=m.id, risk=a["risk"], recommendation=rec, decider="rules",
+                     reasons=a["reasons"], evidence=feats,
+                     history=[{"at": consented_at.isoformat(), "who": "owner", "what": "Agreed to the document check"},
+                              {"at": utcnow().isoformat(), "who": "tap", "what": f"Opened with recommendation: {rec}"}])
+    db.add(case)
+    db.commit()
+    return case
+
+
 def on_payout_submitted(db: Session, m: Merchant) -> AgentCase | None:
     """New payout details: any open review of the old details is withdrawn, and the new details get a fresh one."""
     fp = payout_fingerprint(m)
@@ -209,6 +226,9 @@ def decide(db: Session, case: AgentCase, admin: User, decision: str, note: str |
         raise ApiError(422, "note_required", "Add a short reason when you go against Tap's recommendation")
     if case.kind == "payout_verify":
         m.bank_status = "verified" if decision == "approve" else "rejected"
+    elif case.kind == "document_check":
+        m.id_review = "reviewed" if decision == "approve" else "rejected"
+        m.kyc_doc, m.kyc_last4 = (case.evidence or {}).get("doc_type"), (case.evidence or {}).get("number_last4")
     elif decision == "reject":
         m.status = "suspended"
     case.status = "approved" if decision == "approve" else "rejected"

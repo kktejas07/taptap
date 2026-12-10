@@ -19,7 +19,7 @@ export class ApiFailure extends Error {
 export type Merchant = {
   id: string; name: string; country: string; referral_code: string; business_type: string | null; address: string | null;
   tax_id: string | null; bank: { holder: string; last4: string | null; code: string | null; upi_id: string | null; status: string } | null;
-  staff_charge_limit_minor: number | null; gst_rate_bps: number | null; status: string;
+  staff_charge_limit_minor: number | null; gst_rate_bps: number | null; status: string; id_review?: string | null; id_doc?: string | null;
 };
 export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean; phone_verified?: boolean; phone_masked?: string | null };
 export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null };
@@ -117,6 +117,8 @@ export class TapPayApi {
   tapDecide = (id: string, decision: 'approve' | 'reject', note: string) => this.send<TapCase>('POST', `/v1/admin/tap/cases/${id}/decide`, { decision, note });
   startPhone = (phone: string) => this.send<{ sent: boolean; dev_code?: string }>('POST', '/v1/me/phone/start', { phone });
   verifyPhone = (code: string) => this.send<{ phone_verified: boolean; phone_masked: string }>('POST', '/v1/me/phone/verify', { code });
+  sendDocument = (doc_type: 'aadhaar' | 'pan' | 'passport', image_base64: string) =>
+    this.send<{ received: boolean; message: string }>('POST', `/v1/merchants/${this.cfg.merchantId}/documents`, { doc_type, image_base64, consent: true });
   limits = (country: string) => this.call<{ currency: string; no_pin_limit_minor: number | null }>(`/v1/limits?country=${country}`);
 }
 
@@ -142,6 +144,6 @@ export type AdminOverview = { shops: number; suspended: number; needs_review: nu
   days: { date: string; currency: string; payments: number; gross_minor: number }[] };
 export type AdminShop = { id: string; name: string; country: string; business_type: string | null; status: string; payout: 'upi' | 'bank' | null;
   payout_status: string | null; created_at: string; last_30d_payments: number; last_30d_gross_minor: number };
-export type TapCase = { id: string; kind: 'payout_verify' | 'shop_audit'; shop: string | null; status: string; risk: 'low' | 'medium' | 'high';
+export type TapCase = { id: string; kind: 'payout_verify' | 'shop_audit' | 'document_check'; shop: string | null; status: string; risk: 'low' | 'medium' | 'high';
   recommendation: 'approve' | 'reject' | 'escalate'; decider: string; reasons: string[]; note: string | null; decided_by: string | null; created_at: string };
 export type AdminReview = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };
