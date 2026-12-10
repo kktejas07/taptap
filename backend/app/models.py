@@ -64,6 +64,8 @@ class User(Base):
     name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     pin_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)  # owner PIN, asked before refunds
+    phone: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)  # E.164, set once verified
+    phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notifications: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -263,4 +265,37 @@ class DailySummarySent(Base):
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ds"))
     merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True)
     day: Mapped[str] = mapped_column(String(10))  # YYYY-MM-DD, UTC
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PhoneCode(Base):
+    """A one-time code sent by SMS to prove the owner holds a phone number. Only a hash is kept."""
+    __tablename__ = "phone_codes"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("pcd"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    phone: Mapped[str] = mapped_column(String(20))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentCase(Base):
+    """One thing the Tap agent looked at and what it recommends. The agent never acts by itself: a person in the
+    admin dashboard approves or rejects, and only then does anything change."""
+    __tablename__ = "agent_cases"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("case"))
+    kind: Mapped[str] = mapped_column(String(20))  # payout_verify | shop_audit
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending_human", index=True)  # pending_human | approved | rejected | superseded
+    risk: Mapped[str] = mapped_column(String(10))  # low | medium | high
+    recommendation: Mapped[str] = mapped_column(String(10))  # approve | reject | escalate
+    decider: Mapped[str] = mapped_column(String(20), default="rules")  # rules | rules+claude
+    reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    history: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

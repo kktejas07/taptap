@@ -21,7 +21,7 @@ export type Merchant = {
   tax_id: string | null; bank: { holder: string; last4: string | null; code: string | null; upi_id: string | null; status: string } | null;
   staff_charge_limit_minor: number | null; gst_rate_bps: number | null; status: string;
 };
-export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean };
+export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean; phone_verified?: boolean; phone_masked?: string | null };
 export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null };
 export type Device = { id: string; label: string; added_at: string };
 export type Daily = { currency: string; data: { date: string; payments_captured: number; gross_minor: number; refunded_minor: number; net_minor: number }[] };
@@ -112,6 +112,11 @@ export class TapPayApi {
   adminMerchants = (q = '') => this.call<{ data: AdminShop[] }>(`/v1/admin/merchants?q=${encodeURIComponent(q)}`).then((r) => r.data);
   adminReview = () => this.call<{ data: AdminReview[] }>('/v1/admin/review').then((r) => r.data);
   adminSetStatus = (id: string, status: 'active' | 'suspended') => this.send<{ id: string; status: string }>('POST', `/v1/admin/merchants/${id}/status`, { status });
+  tapCases = (status = 'pending_human') => this.call<{ data: TapCase[] }>(`/v1/admin/tap/cases?status=${status}`).then((r) => r.data);
+  tapRun = () => this.send<{ opened: number }>('POST', '/v1/admin/tap/run');
+  tapDecide = (id: string, decision: 'approve' | 'reject', note: string) => this.send<TapCase>('POST', `/v1/admin/tap/cases/${id}/decide`, { decision, note });
+  startPhone = (phone: string) => this.send<{ sent: boolean; dev_code?: string }>('POST', '/v1/me/phone/start', { phone });
+  verifyPhone = (code: string) => this.send<{ phone_verified: boolean; phone_masked: string }>('POST', '/v1/me/phone/verify', { code });
   limits = (country: string) => this.call<{ currency: string; no_pin_limit_minor: number | null }>(`/v1/limits?country=${country}`);
 }
 
@@ -137,4 +142,6 @@ export type AdminOverview = { shops: number; suspended: number; needs_review: nu
   days: { date: string; currency: string; payments: number; gross_minor: number }[] };
 export type AdminShop = { id: string; name: string; country: string; business_type: string | null; status: string; payout: 'upi' | 'bank' | null;
   payout_status: string | null; created_at: string; last_30d_payments: number; last_30d_gross_minor: number };
+export type TapCase = { id: string; kind: 'payout_verify' | 'shop_audit'; shop: string | null; status: string; risk: 'low' | 'medium' | 'high';
+  recommendation: 'approve' | 'reject' | 'escalate'; decider: string; reasons: string[]; note: string | null; decided_by: string | null; created_at: string };
 export type AdminReview = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };

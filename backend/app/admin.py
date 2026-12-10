@@ -13,7 +13,8 @@ from .auth import Principal, require_principal
 from .config import get_settings
 from .db import get_db
 from .errors import ApiError
-from .models import Feedback, Merchant, Payment, User
+from . import tap
+from .models import AgentCase, Feedback, Merchant, Payment, User
 
 router = APIRouter(prefix="/v1/admin")
 PAID = ("captured", "partially_refunded", "refunded")
@@ -93,3 +94,33 @@ def set_status(merchant_id: str, body: StatusIn, _: User = Depends(require_admin
     m.status = None if body.status == "active" else "suspended"
     db.commit()
     return {"id": m.id, "status": m.status or "active"}
+
+
+# ---- Tap, the audit agent ----------------------------------------------------------------------
+@router.get("/tap/cases")
+def tap_cases(status: str = Query("pending_human", pattern="^(pending_human|approved|rejected|superseded|all)$"),
+              _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    stmt = select(AgentCase, Merchant.name).join(Merchant, Merchant.id == AgentCase.merchant_id).order_by(AgentCase.created_at.desc()).limit(100)
+    if status != "all":
+        stmt = stmt.where(AgentCase.status == status)
+    return {"data": [tap.case_dict(c, name) for c, name in db.execute(stmt).all()]}
+
+
+@router.post("/tap/run")
+def tap_run(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Ask Tap to look at every shop now. It only opens cases; nothing about a shop changes until a person decides."""
+    return tap.run_audit(db)
+
+
+class DecisionIn(BaseModel):
+    decision: str = Field(pattern="^(approve|reject)$")
+    note: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/tap/cases/{case_id}/decide")
+def tap_decide(case_id: str, body: DecisionIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    case = db.get(AgentCase, case_id)
+    if not case:
+        raise ApiError(404, "not_found", "Case not found")
+    name = db.get(Merchant, case.merchant_id).name
+    return tap.case_dict(tap.decide(db, case, admin, body.decision, body.note), name)

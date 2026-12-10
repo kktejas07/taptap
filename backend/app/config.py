@@ -14,6 +14,14 @@ class Settings(BaseSettings):
     admin_token: str = "dev-admin-token"
     # Comma-separated emails allowed to open the admin dashboard (signed in with the normal emailed code).
     admin_emails: str = ""
+    # SMS for phone checks: a generic HTTPS gateway (POST json {to, from, text} with a bearer key). Adapt sms.py to your vendor.
+    sms_url: str = ""
+    sms_api_key: str = ""
+    sms_from: str = ""
+    # The Tap agent decides with fixed rules. Optionally Claude can add a second opinion that can only raise risk.
+    tap_llm_enabled: bool = False
+    anthropic_api_key: str = ""
+    tap_model: str = "claude-sonnet-5-5"
     # "mock": every country and method routes to the mock adapter (local dev, app testing)
     # "live": routes to Stripe / PhonePe by country and method
     provider_mode: str = "mock"
