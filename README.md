@@ -121,3 +121,8 @@ Not built yet: bank verification and payouts (these go through the payment provi
 - **Languages**: English, Hindi, Telugu and Arabic (right-to-left). Settings, Language. The main screens are translated; the rest are still English. The translations were drafted by Claude and need a native speaker's review before launch. On a phone, switching to or from Arabic changes the layout direction after the app is closed and reopened.
 - **GST and accounting**: Settings, GST and accounting. Add the shop's GSTIN and the GST rate included in prices; paid receipts then get a printable tax invoice (CGST and SGST split, counter sale in one state). Sales export gives a CSV of payments for the accountant. Not tax advice.
 - **Daily summary email**: sent after 03:00 UTC for the previous UTC day, only on days with sales, once per shop, when Postal is set up. Owners can switch it off in Notifications.
+
+## Admin dashboard and simple payouts
+
+- **Who receives money**: sign-up now asks "You are a" cab or auto driver, shopkeeper, mall or large store, cafe, or other. In India the payout step defaults to just a **UPI ID**; a bank account works too (and is the only way outside India).
+- **Admin dashboard**: Settings, Admin dashboard (also at `/admin` on the web app). Shows active and paused shops, payments that need a check, average rating, 14-day volume, and every shop with its 30-day volume and payout status. A shop can be paused and resumed (a paused shop cannot take new payments). Only emails in `TAPPAY_ADMIN_EMAILS` (comma-separated) can open it, using the normal emailed sign-in code. Staff phones and secret keys can never be admins.

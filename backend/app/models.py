@@ -123,11 +123,13 @@ class Merchant(Base):
     bank_holder: Mapped[str | None] = mapped_column(String(120), nullable=True)
     bank_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     bank_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Payout by UPI ID instead of a bank account (the simplest set-up for a driver or small shop).
+    bank_upi: Mapped[str | None] = mapped_column(String(80), nullable=True)
     bank_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # submitted | verified
     staff_charge_limit_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # GST rate in basis points (1800 = 18%) the shop's prices include. None = the shop does not issue GST invoices.
     gst_rate_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # None/active | closed
+    status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # None/active | suspended | closed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

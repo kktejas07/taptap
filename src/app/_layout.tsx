@@ -50,6 +50,7 @@ export default function Root() {
         <Stack.Screen name="terms" options={{ title: 'Terms and privacy' }} />
         <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        <Stack.Screen name="admin" options={{ title: 'Admin dashboard' }} />
         <Stack.Screen name="language" options={{ title: 'Language' }} />
         <Stack.Screen name="accounting" options={{ title: 'GST and accounting' }} />
         <Stack.Screen name="setup" options={{ title: 'Connect with a token', presentation: 'modal' }} />

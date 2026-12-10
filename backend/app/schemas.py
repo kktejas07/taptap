@@ -58,7 +58,7 @@ def merchant_dict(m: Merchant) -> dict:
     return {"id": m.id, "object": "merchant", "name": m.name, "country": m.country, "kyc_status": m.kyc_status,
             "provider_account_id": m.provider_account_id, "terminal_location_id": m.terminal_location_id, "referral_code": m.referral_code,
             "business_type": m.business_type, "address": m.address, "tax_id": m.tax_id,
-            "bank": {"holder": m.bank_holder, "last4": m.bank_last4, "code": m.bank_code, "status": m.bank_status} if m.bank_last4 else None,
+            "bank": {"holder": m.bank_holder, "last4": m.bank_last4, "code": m.bank_code, "upi_id": m.bank_upi, "status": m.bank_status} if (m.bank_last4 or m.bank_upi) else None,
             "staff_charge_limit_minor": m.staff_charge_limit_minor, "gst_rate_bps": m.gst_rate_bps, "status": m.status or "active"}
 
 
