@@ -141,6 +141,7 @@ Document check (`POST /v1/merchants/{id}/documents`, app screen "ID check"): a p
 - The photo lives in memory for one request. It is not written to disk, the database or logs, and it is never sent anywhere except your own model server.
 - Kept: document type, the last 4 characters of the number, and the check results. Not kept: the image, the full number, the name read from it.
 - The model's reading is untrusted. Text inside a photo cannot change a result; the model only supplies fields to fixed checks, and a person approves or rejects. This is a consistency check, not proof of identity. For real verification (DigiLocker, face liveness) use a KYC vendor.
+- Before real use, compare models on sample IDs (blank or masked ones): `python backend/scripts/doc_model_eval.py ./samples --url http://localhost:8000/v1 --model <name>`. See the script header for file naming.
 - The owner must tick consent first. Confirm retention and Aadhaar handling rules with a lawyer before launch.
 
 Phone check: `POST /v1/me/phone/start` and `/verify` (E.164 numbers). The code is emailed through Postal, not sent by SMS, so it confirms the owner can read that email, not that they hold the phone. Dev codes work when `TAPPAY_AUTH_DEV_CODES=true`.
