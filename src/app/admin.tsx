@@ -49,7 +49,7 @@ export default function Admin() {
         ))}
       </View>
 
-      {tab === 'overview' && <Overview go={setTab} />}
+      {tab === 'overview' && <Overview />}
       {tab === 'shops' && <Shops />}
       {tab === 'kyc' && <Kyc />}
       {tab === 'payments' && <Payments />}
@@ -62,7 +62,7 @@ export default function Admin() {
 /* Overview                                                                                          */
 /* ------------------------------------------------------------------------------------------------ */
 
-function Overview({ go }: { go: (t: Tab) => void }) {
+function Overview() {
   const { api } = useSession();
   const [ov, setOv] = useState<AdminOverview | null>(null);
   const [kyc, setKyc] = useState<{ pending: number; reviewed: number; rejected: number } | null>(null);
@@ -91,12 +91,6 @@ function Overview({ go }: { go: (t: Tab) => void }) {
         <Stat label="Payments to check" value={String(ov?.needs_review ?? '–')} warn={!!ov?.needs_review} />
         <Stat label="KYC waiting" value={String(kyc?.pending ?? '–')} warn={!!kyc?.pending} />
         <Stat label="Average rating" value={ov?.avg_rating ? ov.avg_rating.toFixed(1) : '–'} />
-      </View>
-
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Button title="ID checks" kind="ghost" onPress={() => go('kyc')} style={s.jump} />
-        <Button title="Payments" kind="ghost" onPress={() => go('payments')} style={s.jump} />
-        <Button title="Tap cases" kind="ghost" onPress={() => go('tap')} style={s.jump} />
       </View>
 
       <Section title="Last 14 days">
@@ -137,19 +131,18 @@ function Shops() {
   const toast = useToast();
   const [shops, setShops] = useState<AdminShop[]>([]);
   const [q, setQ] = useState('');
-  const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
   const [codes, setCodes] = useState<Record<string, string>>({});
 
   const load = useCallback(async (query = '') => {
-    try { setShops(await api!.adminMerchants(query)); setErr(''); }
-    catch (e: any) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); }
+    try { setShops(await api!.adminMerchants(query)); }
+    catch (e: any) { toast(e.message ?? 'Could not load'); }
   }, [api, toast]);
 
   useEffect(() => {
     let live = true;
     api!.adminMerchants('').then((r) => { if (live) setShops(r); })
-      .catch((e: any) => { if (live) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); } });
+      .catch((e: any) => { if (live) { toast(e.message ?? 'Could not load'); } });
     return () => { live = false; };
   }, [api, toast]);
 
@@ -160,7 +153,7 @@ function Shops() {
       toast(shop.status === 'suspended' ? `${shop.name} can take payments again` : `${shop.name} is paused`, 'ok');
       await load(q);
     }
-    catch (e: any) { const m = e.message ?? 'Could not change status'; setErr(m); toast(m); }
+    catch (e: any) { toast(e.message ?? 'Could not change status'); }
     finally { setBusy(''); }
   }
 
@@ -169,14 +162,12 @@ function Shops() {
     try {
       const r = await api!.adminJoinCode(shop.id);
       setCodes((c) => ({ ...c, [shop.id]: r.code }));
-      setErr('');
-    } catch (e: any) { const m = e.message ?? 'Could not make a shop code'; setErr(m); toast(m); }
+    } catch (e: any) { toast(e.message ?? 'Could not make a shop code'); }
     finally { setBusy(''); }
   }
 
   return (
     <>
-      {!!err && <Text style={form.err}>{err}</Text>}
       <Field label="Search by name" value={q} onChangeText={(v) => { setQ(v); void load(v); }} placeholder="Type a shop name" />
       <Text style={form.mute}>A shop code lets a staff phone join the shop. It works once and lasts 10 minutes.</Text>
       <View style={form.card}>
@@ -231,13 +222,12 @@ function Kyc() {
   const [all, setAll] = useState<AdminKyc[]>([]);
   const [counts, setCounts] = useState({ pending: 0, reviewed: 0, rejected: 0 });
   const [state, setState] = useState<'pending' | 'reviewed' | 'rejected' | 'all'>('pending');
-  const [err, setErr] = useState('');
 
   useEffect(() => {
     let live = true;
     api!.adminKyc('all')
       .then((r) => { if (live) { setAll(r.data); setCounts(r.counts); } })
-      .catch((e: any) => { if (live) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); } });
+      .catch((e: any) => { if (live) { toast(e.message ?? 'Could not load'); } });
     return () => { live = false; };
   }, [api, toast]);
 
@@ -245,7 +235,6 @@ function Kyc() {
 
   return (
     <>
-      {!!err && <Text style={form.err}>{err}</Text>}
       <Text style={form.mute}>The ID photo is deleted after the check. Only the document type, the last four characters and the result are kept. Tap opens a case when a document needs a person.</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {(['pending', 'reviewed', 'rejected', 'all'] as const).map((st) => (
@@ -291,23 +280,21 @@ function Payments() {
   const [rows, setRows] = useState<AdminPayment[]>([]);
   const [state, setState] = useState('all');
   const [q, setQ] = useState('');
-  const [err, setErr] = useState('');
 
   const load = useCallback(async (st: string, query: string) => {
-    try { setRows(await api!.adminPayments({ state: st, q: query })); setErr(''); }
-    catch (e: any) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); }
+    try { setRows(await api!.adminPayments({ state: st, q: query })); }
+    catch (e: any) { toast(e.message ?? 'Could not load'); }
   }, [api, toast]);
 
   useEffect(() => {
     let live = true;
     api!.adminPayments({}).then((r) => { if (live) setRows(r); })
-      .catch((e: any) => { if (live) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); } });
+      .catch((e: any) => { if (live) { toast(e.message ?? 'Could not load'); } });
     return () => { live = false; };
   }, [api, toast]);
 
   return (
     <>
-      {!!err && <Text style={form.err}>{err}</Text>}
       <Field label="Search a payment or shop" value={q} onChangeText={(v) => { setQ(v); void load(state, v); }} placeholder="Payment id, reference or shop name" />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
         {PAYMENT_FILTERS.map((f) => <Chip key={f.id} label={f.label} on={state === f.id} onPress={() => { setState(f.id); void load(f.id, q); }} />)}
@@ -344,39 +331,37 @@ function TapPanel() {
   const [cases, setCases] = useState<TapCase[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<'pending_human' | 'approved' | 'rejected' | 'all'>('pending_human');
-  const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async (status = filter) => {
-    try { setCases(await api!.tapCases(status)); setErr(''); }
-    catch (e: any) { const m = e.message ?? 'Could not load Tap'; setErr(m); toast(m); }
+    try { setCases(await api!.tapCases(status)); }
+    catch (e: any) { toast(e.message ?? 'Could not load Tap'); }
   }, [api, filter, toast]);
 
   useEffect(() => {
     let live = true;
     api!.tapCases(filter).then((c) => { if (live) setCases(c); })
-      .catch((e: any) => { if (live) { const m = e.message ?? 'Could not load Tap'; setErr(m); toast(m); } });
+      .catch((e: any) => { if (live) { toast(e.message ?? 'Could not load Tap'); } });
     return () => { live = false; };
   }, [api, filter, toast]);
 
   async function run() {
-    setBusy(true); setErr('');
+    setBusy(true);
     try {
       const r = await api!.tapRun();
       toast(r.opened ? `Tap opened ${r.opened} new case${r.opened === 1 ? '' : 's'}.` : 'Tap found nothing new.', 'ok');
       await load();
     }
-    catch (e: any) { const m = e.message ?? 'Could not run the audit'; setErr(m); toast(m); } finally { setBusy(false); }
+    catch (e: any) { toast(e.message ?? 'Could not run the audit'); } finally { setBusy(false); }
   }
   async function decide(c: TapCase, decision: 'approve' | 'reject') {
-    setErr('');
     try {
       await api!.tapDecide(c.id, decision, notes[c.id] ?? '');
       toast(decision === 'approve' ? 'Approved.' : 'Rejected.', 'ok');
       await load();
     } catch (e: any) {
       const m = e.message ?? 'Could not save your decision';
-      setErr(m); toast(m);
+      toast(m);
       await load();
     }
   }
@@ -385,7 +370,6 @@ function TapPanel() {
   return (
     <>
       <Text style={form.mute}>Tap checks payouts, ID documents and shops, then recommends. It never changes anything by itself. You decide.</Text>
-      {!!err && <Text style={form.err}>{err}</Text>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         {([['pending_human', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['all', 'All']] as const).map(([id, label]) => (
           <Chip key={id} label={label} on={filter === id} onPress={() => setFilter(id)} />
@@ -506,7 +490,6 @@ const s = StyleSheet.create({
   tabOn: { backgroundColor: colors.ink, borderColor: colors.ink },
   tabText: { fontWeight: '700', color: colors.ink, fontSize: 14, textAlign: 'center' },
   tabTextOn: { color: '#fff' },
-  jump: { flexGrow: 1, flexBasis: 130, minHeight: 46 },
   chip: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff' },
   chipOn: { backgroundColor: colors.ink, borderColor: colors.ink },
   chipText: { fontWeight: '600', color: colors.ink, fontSize: 14 },
