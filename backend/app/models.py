@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON,
     Boolean,
-    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -167,21 +166,6 @@ class Payment(Base):
 
     merchant: Mapped[Merchant] = relationship()
     refunds: Mapped[list[Refund]] = relationship(back_populates="payment")
-
-
-class AdminTask(Base):
-    """A platform-internal to-do for the admin team. Never shown to shops."""
-
-    __tablename__ = "admin_tasks"
-    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("task"))
-    title: Mapped[str] = mapped_column(String(160))
-    notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    status: Mapped[str] = mapped_column(String(12), default="open", index=True)  # open | done
-    merchant_id: Mapped[str | None] = mapped_column(ForeignKey("merchants.id"), nullable=True, index=True)
-    created_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Feedback(Base):

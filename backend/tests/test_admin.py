@@ -82,7 +82,7 @@ def test_overview_merchants_review_and_suspend(client):
     assert client.post("/v1/admin/merchants/nope/status", json={"status": "suspended"}, headers=auth(boss)).status_code == 404
 
 
-def test_kyc_payments_and_internal_tasks(client):
+def test_kyc_and_payments_lists(client):
     t, m = shop(client, "docs@example.com", "Docs Shop")
     boss = sign_in(client, "boss@example.com")
 
@@ -98,18 +98,3 @@ def test_kyc_payments_and_internal_tasks(client):
     assert client.get("/v1/admin/payments", params={"state": "captured"}, headers=auth(boss)).json()["data"]
     assert client.get("/v1/admin/payments", params={"q": "Docs"}, headers=auth(boss)).json()["data"]
     assert client.get("/v1/admin/payments", headers=auth(t)).status_code == 403
-
-    # tasks are internal to the admin team
-    assert client.post("/v1/admin/tasks", json={"title": "Call the shop"}, headers=auth(t)).status_code == 403
-    created = client.post("/v1/admin/tasks", json={"title": "Check GSTIN", "due_date": "2026-12-31", "merchant_id": m["id"]}, headers=auth(boss))
-    assert created.status_code == 201 and created.json()["shop"] == "Docs Shop" and created.json()["due_date"] == "2026-12-31"
-    tid = created.json()["id"]
-    assert client.get("/v1/admin/tasks", headers=auth(boss)).json()["counts"]["open"] == 1
-    done = client.patch(f"/v1/admin/tasks/{tid}", json={"status": "done"}, headers=auth(boss)).json()
-    assert done["status"] == "done" and done["completed_at"]
-    assert client.get("/v1/admin/tasks", params={"status": "done"}, headers=auth(boss)).json()["data"][0]["id"] == tid
-    assert client.patch(f"/v1/admin/tasks/{tid}", json={"status": "open"}, headers=auth(boss)).json()["completed_at"] is None
-    assert client.patch("/v1/admin/tasks/nope", json={"status": "done"}, headers=auth(boss)).status_code == 404
-    assert client.post("/v1/admin/tasks", json={"title": "Bad date", "due_date": "31-12-2026"}, headers=auth(boss)).status_code == 422
-    assert client.delete(f"/v1/admin/tasks/{tid}", headers=auth(boss)).json() == {"deleted": True}
-    assert client.get("/v1/admin/tasks", headers=auth(boss)).json()["data"] == []

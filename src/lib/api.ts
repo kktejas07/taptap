@@ -120,13 +120,7 @@ export class TapPayApi {
     if (params.state && params.state !== 'all') qs.set('state', params.state);
     return this.call<{ data: AdminPayment[] }>(`/v1/admin/payments?${qs.toString()}`).then((r) => r.data);
   };
-  adminTasks = (status: 'all' | 'open' | 'done' = 'all') =>
-    this.call<{ counts: Record<'open' | 'done', number>; data: AdminTask[] }>(`/v1/admin/tasks?status=${status}`);
-  adminTaskCreate = (body: { title: string; notes?: string; due_date?: string; merchant_id?: string }) =>
-    this.send<AdminTask>('POST', '/v1/admin/tasks', body);
-  adminTaskUpdate = (id: string, patch: { title?: string; notes?: string; due_date?: string; status?: 'open' | 'done'; merchant_id?: string }) =>
-    this.send<AdminTask>('PATCH', `/v1/admin/tasks/${id}`, patch);
-  adminTaskDelete = (id: string) => this.send<{ deleted: boolean }>('DELETE', `/v1/admin/tasks/${id}`);
+
   tapCases = (status = 'pending_human') => this.call<{ data: TapCase[] }>(`/v1/admin/tap/cases?status=${status}`).then((r) => r.data);
   tapRun = () => this.send<{ opened: number }>('POST', '/v1/admin/tap/run');
   tapDecide = (id: string, decision: 'approve' | 'reject', note: string) => this.send<TapCase>('POST', `/v1/admin/tap/cases/${id}/decide`, { decision, note });
@@ -165,8 +159,6 @@ export type AdminKyc = { id: string; name: string; country: string; business_typ
   payout_status: string | null; created_at: string };
 export type AdminPayment = { payment_id: string; merchant_id: string; shop: string; amount_minor: number; currency: string;
   method: string; state: string; refunded_minor: number; needs_review: boolean; created_at: string };
-export type AdminTask = { id: string; title: string; notes: string | null; due_date: string | null; status: 'open' | 'done';
-  merchant_id: string | null; shop: string | null; created_at: string; completed_at: string | null };
 export type TapCase = { id: string; kind: 'payout_verify' | 'shop_audit' | 'document_check'; shop: string | null; status: string; risk: 'low' | 'medium' | 'high';
   recommendation: 'approve' | 'reject' | 'escalate'; decider: string; reasons: string[]; note: string | null; decided_by: string | null; created_at: string };
 export type AdminReview = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { AdminKyc, AdminOverview, AdminPayment, AdminShop, AdminTask, TapCase } from '../lib/api';
+import type { AdminKyc, AdminOverview, AdminPayment, AdminShop, TapCase } from '../lib/api';
 import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
 import { Button, Field, colors, form } from '../lib/ui';
 
 /** Admin dashboard: every shop, ID check, payment, Tap case and internal to-do in one place.
  *  Only emails in TAPPAY_ADMIN_EMAILS can open it. Nothing here is visible to shops. */
-type Tab = 'overview' | 'shops' | 'kyc' | 'payments' | 'tap' | 'tasks';
+type Tab = 'overview' | 'shops' | 'kyc' | 'payments' | 'tap';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
@@ -15,7 +15,6 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'kyc', label: 'KYC / ID checks' },
   { id: 'payments', label: 'Payments' },
   { id: 'tap', label: 'Tap cases' },
-  { id: 'tasks', label: 'Tasks' },
 ];
 
 export default function Admin() {
@@ -36,7 +35,6 @@ export default function Admin() {
       {tab === 'kyc' && <Kyc />}
       {tab === 'payments' && <Payments />}
       {tab === 'tap' && <TapPanel />}
-      {tab === 'tasks' && <Tasks />}
     </ScrollView>
   );
 }
@@ -49,13 +47,12 @@ function Overview({ go }: { go: (t: Tab) => void }) {
   const { api } = useSession();
   const [ov, setOv] = useState<AdminOverview | null>(null);
   const [kyc, setKyc] = useState<{ pending: number; reviewed: number; rejected: number } | null>(null);
-  const [tasks, setTasks] = useState<{ open: number; done: number } | null>(null);
   const [err, setErr] = useState('');
 
   useEffect(() => {
     let live = true;
-    Promise.all([api!.adminOverview(), api!.adminKyc('all'), api!.adminTasks('all')])
-      .then(([o, k, t]) => { if (!live) return; setOv(o); setKyc(k.counts); setTasks(t.counts); })
+    Promise.all([api!.adminOverview(), api!.adminKyc('all')])
+      .then(([o, k]) => { if (!live) return; setOv(o); setKyc(k.counts); })
       .catch((e: any) => { if (live) setErr(e.message ?? 'Could not load'); });
     return () => { live = false; };
   }, [api]);
@@ -73,7 +70,6 @@ function Overview({ go }: { go: (t: Tab) => void }) {
         <Stat label="Paused" value={String(ov?.suspended ?? '–')} />
         <Stat label="Payments to check" value={String(ov?.needs_review ?? '–')} warn={!!ov?.needs_review} />
         <Stat label="KYC waiting" value={String(kyc?.pending ?? '–')} warn={!!kyc?.pending} />
-        <Stat label="Open tasks" value={String(tasks?.open ?? '–')} />
         <Stat label="Average rating" value={ov?.avg_rating ? ov.avg_rating.toFixed(1) : '–'} />
       </View>
 
@@ -81,7 +77,6 @@ function Overview({ go }: { go: (t: Tab) => void }) {
         <Button title="ID checks" kind="ghost" onPress={() => go('kyc')} style={s.jump} />
         <Button title="Payments" kind="ghost" onPress={() => go('payments')} style={s.jump} />
         <Button title="Tap cases" kind="ghost" onPress={() => go('tap')} style={s.jump} />
-        <Button title="Tasks" kind="ghost" onPress={() => go('tasks')} style={s.jump} />
       </View>
 
       <Section title="Last 14 days">
@@ -96,8 +91,7 @@ function Overview({ go }: { go: (t: Tab) => void }) {
       <Section title="What needs a person">
         <View style={form.card}>
           <Row a="Payments flagged for review" b="Look at the payment" c={String(ov?.needs_review ?? 0)} />
-          <Row a="ID documents waiting" b="Approve or reject" c={String(kyc?.pending ?? 0)} />
-          <Row a="Admin tasks open" b="Your team's to-dos" c={String(tasks?.open ?? 0)} last />
+          <Row a="ID documents waiting" b="Approve or reject" c={String(kyc?.pending ?? 0)} last />
         </View>
       </Section>
     </>
@@ -350,113 +344,6 @@ function TapPanel() {
 }
 
 /* ------------------------------------------------------------------------------------------------ */
-/* Tasks (platform-internal)                                                                         */
-/* ------------------------------------------------------------------------------------------------ */
-
-function Tasks() {
-  const { api } = useSession();
-  const [rows, setRows] = useState<AdminTask[]>([]);
-  const [counts, setCounts] = useState({ open: 0, done: 0 });
-  const [status, setStatus] = useState<'open' | 'done' | 'all'>('open');
-  const [title, setTitle] = useState('');
-  const [notes, setNotes] = useState('');
-  const [due, setDue] = useState('');
-  const [err, setErr] = useState('');
-  const [msg, setMsg] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async (st = status) => {
-    try { const r = await api!.adminTasks(st); setRows(r.data); setCounts(r.counts); setErr(''); }
-    catch (e: any) { setErr(e.message ?? 'Could not load tasks'); }
-  }, [api, status]);
-
-  useEffect(() => {
-    let live = true;
-    api!.adminTasks(status)
-      .then((r) => { if (live) { setRows(r.data); setCounts(r.counts); } })
-      .catch((e: any) => { if (live) setErr(e.message ?? 'Could not load tasks'); });
-    return () => { live = false; };
-  }, [api, status]);
-
-  async function add() {
-    if (!title.trim()) { setErr('Give the task a title'); return; }
-    if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) { setErr('Use a due date like 2026-12-31'); return; }
-    setBusy(true); setErr(''); setMsg('');
-    try {
-      await api!.adminTaskCreate({ title: title.trim(), notes: notes.trim() || undefined, due_date: due || undefined });
-      setTitle(''); setNotes(''); setDue(''); setMsg('Task added.');
-      await load(status);
-    } catch (e: any) { setErr(e.message ?? 'Could not add the task'); }
-    finally { setBusy(false); }
-  }
-
-  async function toggle(t: AdminTask) {
-    setErr(''); setMsg('');
-    try { await api!.adminTaskUpdate(t.id, { status: t.status === 'open' ? 'done' : 'open' }); await load(status); }
-    catch (e: any) { setErr(e.message ?? 'Could not update the task'); }
-  }
-
-  async function remove(t: AdminTask) {
-    setErr(''); setMsg('');
-    try { await api!.adminTaskDelete(t.id); await load(status); }
-    catch (e: any) { setErr(e.message ?? 'Could not delete the task'); }
-  }
-
-  return (
-    <>
-      <Text style={form.mute}>Internal to-dos for the admin team. Shops never see them.</Text>
-      {!!msg && <Text style={form.ok}>{msg}</Text>}
-      {!!err && <Text style={form.err}>{err}</Text>}
-
-      <Section title="Add a task">
-        <View style={[form.card, { paddingVertical: 16, gap: 12 }]}>
-          <Field label="What needs doing" value={title} onChangeText={setTitle} placeholder="For example: call the shop about its GSTIN" maxLength={160} />
-          <Field label="Notes (optional)" value={notes} onChangeText={setNotes} placeholder="Anything the team should know" maxLength={1000}
-            multiline style={{ height: 88, paddingTop: 12, textAlignVertical: 'top' }} />
-          <Field label="Due date (optional)" value={due} onChangeText={setDue} placeholder="2026-12-31" autoCapitalize="none" maxLength={10} />
-          <Button title="Add task" onPress={add} busy={busy} disabled={!title.trim()} />
-        </View>
-      </Section>
-
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {([['open', `Open (${counts.open})`], ['done', `Done (${counts.done})`], ['all', 'All']] as const).map(([id, label]) => (
-          <Chip key={id} label={label} on={status === id} onPress={() => setStatus(id)} />
-        ))}
-      </View>
-
-      <View style={form.card}>
-        {rows.length === 0 && <Text style={[form.mute, { paddingVertical: 14 }]}>{status === 'open' ? 'No open tasks. Nice.' : 'Nothing here.'}</Text>}
-        {rows.map((t, i) => {
-          const late = !!t.due_date && t.status === 'open' && t.due_date < new Date().toISOString().slice(0, 10);
-          return (
-            <View key={t.id} style={[{ paddingVertical: 12, gap: 4 }, i < rows.length - 1 && { borderBottomWidth: 1, borderBottomColor: colors.line }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: t.status === 'done' }} accessibilityLabel={t.title}
-                  onPress={() => toggle(t)} style={[s.check, t.status === 'done' && s.checkOn]}>
-                  {t.status === 'done' && <Text style={s.checkMark}>✓</Text>}
-                </Pressable>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={{ fontWeight: '700', fontSize: 16, color: colors.ink, textDecorationLine: t.status === 'done' ? 'line-through' : 'none' }}>{t.title}</Text>
-                  {!!t.notes && <Text style={form.mute}>{t.notes}</Text>}
-                  <Text style={[form.mute, late && { color: colors.bad, fontWeight: '700' }]}>
-                    {t.due_date ? `Due ${t.due_date}${late ? ' · overdue' : ''}` : `Added ${shortDate(t.created_at)}`}
-                    {t.shop ? ` · ${t.shop}` : ''}
-                  </Text>
-                </View>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${t.title}`} onPress={() => remove(t)} style={{ padding: 6 }}>
-                  <Text style={{ color: colors.mute, fontWeight: '800' }}>×</Text>
-                </Pressable>
-              </View>
-            </View>
-          );
-        })}
-      </View>
-      <Button title="Refresh" kind="ghost" onPress={() => load(status)} />
-    </>
-  );
-}
-
-/* ------------------------------------------------------------------------------------------------ */
 /* Small pieces                                                                                      */
 /* ------------------------------------------------------------------------------------------------ */
 
@@ -542,7 +429,4 @@ const s = StyleSheet.create({
   chipText: { fontWeight: '600', color: colors.ink, fontSize: 14 },
   pill: { paddingVertical: 3, paddingHorizontal: 9, borderRadius: 999 },
   pillText: { fontWeight: '800', fontSize: 12 },
-  check: { width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
-  checkOn: { backgroundColor: colors.ok, borderColor: colors.ok },
-  checkMark: { color: '#fff', fontWeight: '900', fontSize: 15, lineHeight: 18 },
 });
