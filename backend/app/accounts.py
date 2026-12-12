@@ -92,6 +92,22 @@ class AuthVerify(AuthStart):
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
+@router.get("/auth/exists")
+def auth_exists(request: Request, email: str = Query(min_length=5, max_length=254),
+                db: Session = Depends(get_db)):
+    """Tells the sign-in screen whether this email already has a Tap Tap account.
+
+    Signing in is also how a shop is created, so an unknown email is not an error: the screen asks the
+    person to confirm before a code is sent. Rate limited so it cannot be used to scan for addresses.
+    """
+    rate_limit(request, "auth_exists", 30, 60)
+    value = email.strip().lower()
+    if not mailer.is_email(value):
+        raise ApiError(422, "invalid_email", "That email address does not look right")
+    user = db.scalar(select(User).where(User.email == value, User.deleted_at.is_(None)))
+    return {"exists": user is not None}
+
+
 @router.post("/auth/start")
 def auth_start(body: AuthStart, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth_start", 10, 60)

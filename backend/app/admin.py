@@ -2,6 +2,8 @@
 signed in with the normal emailed code (an owner key). Reads are read-only; the only change is suspending a shop."""
 from __future__ import annotations
 
+import hashlib
+import secrets
 from datetime import datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query
@@ -14,7 +16,7 @@ from .config import get_settings
 from .db import get_db
 from .errors import ApiError
 from . import tap
-from .models import AgentCase, Feedback, Merchant, Payment, User
+from .models import AgentCase, Feedback, JoinCode, Merchant, Payment, User, utcnow
 
 router = APIRouter(prefix="/v1/admin")
 PAID = ("captured", "partially_refunded", "refunded")
@@ -69,10 +71,32 @@ def merchants(q: str = Query("", max_length=80), limit: int = Query(100, ge=1, l
         .where(Payment.created_at >= since, Payment.state.in_(PAID)).group_by(Payment.merchant_id))}
     return {"data": [{
         "id": m.id, "name": m.name, "country": m.country, "business_type": m.business_type, "status": m.status or "active",
+        "referral_code": m.referral_code,
         "payout": "upi" if m.bank_upi else ("bank" if m.bank_last4 else None), "payout_status": m.bank_status,
         "kyc_status": m.kyc_status, "id_review": m.id_review, "kyc_doc": m.kyc_doc, "kyc_last4": m.kyc_last4,
         "created_at": m.created_at.isoformat(), "last_30d_payments": vol.get(m.id, (0, 0))[0], "last_30d_gross_minor": vol.get(m.id, (0, 0))[1],
     } for m in shops]}
+
+
+def _join_code_hash(code: str) -> str:
+    # Same hash as accounts._code_hash("join", code); kept local to avoid a circular import.
+    return hashlib.sha256(f"join:{code}".encode()).hexdigest()
+
+
+@router.post("/merchants/{merchant_id}/join-code", status_code=201)
+def merchant_join_code(merchant_id: str, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Issue the one-time 6-digit code a staff phone types to join this shop.
+
+    The owner can make one in Settings → Staff phones; admins can do it here so test phones and new
+    staff can be set up without logging in as the shop.
+    """
+    m = db.get(Merchant, merchant_id)
+    if not m or m.status == "closed":
+        raise ApiError(404, "not_found", "Shop not found")
+    code = "".join(secrets.choice("0123456789") for _ in range(6))
+    db.add(JoinCode(merchant_id=m.id, code_hash=_join_code_hash(code), expires_at=utcnow() + timedelta(minutes=10)))
+    db.commit()
+    return {"code": code, "expires_in_seconds": 600}
 
 
 def _kyc_state(m: Merchant) -> str:

@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AdminKyc, AdminOverview, AdminPayment, AdminShop, TapCase } from '../lib/api';
@@ -5,7 +6,7 @@ import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
 import { Button, Field, colors, form } from '../lib/ui';
 
-/** Admin dashboard: every shop, ID check, payment, Tap case and internal to-do in one place.
+/** Admin dashboard: every shop, ID check, payment and Tap case in one place.
  *  Only emails in TAPPAY_ADMIN_EMAILS can open it. Nothing here is visible to shops. */
 type Tab = 'overview' | 'shops' | 'kyc' | 'payments' | 'tap';
 
@@ -18,9 +19,19 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 export default function Admin() {
+  const { api, signOut } = useSession();
   const [tab, setTab] = useState<Tab>('overview');
+  const leave = async () => {
+    try { await api?.logout(); } catch { /* sign out locally anyway */ }
+    await signOut();
+    router.replace('/');
+  };
   return (
     <ScrollView contentContainerStyle={[form.wrap, s.wrap]} keyboardShouldPersistTaps="handled">
+      <View style={s.bar}>
+        <Text accessibilityRole="link" onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }} style={s.barLink}>‹ Back to app</Text>
+        <Text accessibilityRole="link" onPress={leave} style={[s.barLink, { color: colors.bad }]}>Sign out</Text>
+      </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={s.tabRow}>
         {TABS.map((t) => (
           <Pressable key={t.id} accessibilityRole="tab" accessibilityState={{ selected: tab === t.id }} onPress={() => setTab(t.id)}
@@ -108,6 +119,7 @@ function Shops() {
   const [q, setQ] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
+  const [codes, setCodes] = useState<Record<string, string>>({});
 
   const load = useCallback(async (query = '') => {
     try { setShops(await api!.adminMerchants(query)); setErr(''); }
@@ -120,10 +132,20 @@ function Shops() {
     return () => { live = false; };
   }, [api]);
 
-  async function toggle(s: AdminShop) {
-    setBusy(s.id);
-    try { await api!.adminSetStatus(s.id, s.status === 'suspended' ? 'active' : 'suspended'); await load(q); }
+  async function toggle(shop: AdminShop) {
+    setBusy(shop.id);
+    try { await api!.adminSetStatus(shop.id, shop.status === 'suspended' ? 'active' : 'suspended'); await load(q); }
     catch (e: any) { setErr(e.message ?? 'Could not change status'); }
+    finally { setBusy(''); }
+  }
+
+  async function shopCode(shop: AdminShop) {
+    setBusy(shop.id);
+    try {
+      const r = await api!.adminJoinCode(shop.id);
+      setCodes((c) => ({ ...c, [shop.id]: r.code }));
+      setErr('');
+    } catch (e: any) { setErr(e.message ?? 'Could not make a shop code'); }
     finally { setBusy(''); }
   }
 
@@ -131,25 +153,41 @@ function Shops() {
     <>
       {!!err && <Text style={form.err}>{err}</Text>}
       <Field label="Search by name" value={q} onChangeText={(v) => { setQ(v); void load(v); }} placeholder="Type a shop name" />
+      <Text style={form.mute}>A shop code lets a staff phone join the shop. It works once and lasts 10 minutes.</Text>
       <View style={form.card}>
         {shops.length === 0 && <Text style={[form.mute, { paddingVertical: 14 }]}>No shops found.</Text>}
-        {shops.map((s, i) => (
-          <View key={s.id} style={[{ paddingVertical: 12, gap: 5 }, i < shops.length - 1 && { borderBottomWidth: 1, borderBottomColor: colors.line }]}>
+        {shops.map((shop, i) => (
+          <View key={shop.id} style={[{ paddingVertical: 12, gap: 5 }, i < shops.length - 1 && { borderBottomWidth: 1, borderBottomColor: colors.line }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-              <Text style={{ fontWeight: '800', fontSize: 16, color: colors.ink, flexShrink: 1 }}>{s.name}</Text>
-              <Pill text={s.status === 'suspended' ? 'Paused' : s.status === 'closed' ? 'Closed' : 'Active'}
-                tone={s.status === 'suspended' || s.status === 'closed' ? colors.bad : colors.ok} bg={s.status === 'active' ? '#E7F3EE' : '#FBEAEA'} />
+              <Text style={{ fontWeight: '800', fontSize: 16, color: colors.ink, flexShrink: 1 }}>{shop.name}</Text>
+              <Pill text={shop.status === 'suspended' ? 'Paused' : shop.status === 'closed' ? 'Closed' : 'Active'}
+                tone={shop.status === 'suspended' || shop.status === 'closed' ? colors.bad : colors.ok} bg={shop.status === 'active' ? '#E7F3EE' : '#FBEAEA'} />
             </View>
-            <Text style={form.mute}>{s.business_type ?? 'Business'} · {s.country} · payout: {s.payout ? `${s.payout === 'upi' ? 'UPI ID' : 'bank account'} (${s.payout_status})` : 'not added'}</Text>
+            <Text style={form.mute}>{shop.business_type ?? 'Business'} · {shop.country} · payout: {shop.payout ? `${shop.payout === 'upi' ? 'UPI ID' : 'bank account'} (${shop.payout_status})` : 'not added'}</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Pill text={kycLabel(s)} tone={kycTone(s)} bg={kycBg(s)} />
-              <Text style={form.mute}>Last 30 days: {s.last_30d_payments} payments · {formatMinor(s.last_30d_gross_minor, currencyFor(s.country))}</Text>
+              <Pill text={kycLabel(shop)} tone={kycTone(shop)} bg={kycBg(shop)} />
+              <Text style={form.mute}>Last 30 days: {shop.last_30d_payments} payments · {formatMinor(shop.last_30d_gross_minor, currencyFor(shop.country))}</Text>
             </View>
-            {s.status !== 'closed' && (
-              <Pressable accessibilityRole="button" disabled={busy === s.id} onPress={() => toggle(s)} style={{ alignSelf: 'flex-start', paddingVertical: 6, opacity: busy === s.id ? 0.5 : 1 }}>
-                <Text style={{ color: s.status === 'suspended' ? colors.brand : colors.bad, fontWeight: '700' }}>{s.status === 'suspended' ? 'Resume payments' : 'Pause payments'}</Text>
+            <Text selectable style={[form.mute, { fontSize: 12 }]}>{shop.id} · referral {shop.referral_code}</Text>
+
+            {codes[shop.id] ? (
+              <View style={s.codeBox}>
+                <Text selectable style={s.codeText}>{codes[shop.id].slice(0, 3)} {codes[shop.id].slice(3)}</Text>
+                <Text style={s.codeHint}>On the staff phone: Join a shop with a code. Valid 10 minutes, one use.</Text>
+              </View>
+            ) : null}
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
+              <Pressable accessibilityRole="button" disabled={busy === shop.id} onPress={() => shopCode(shop)}
+                style={{ paddingVertical: 6, opacity: busy === shop.id ? 0.5 : 1 }}>
+                <Text style={{ color: colors.brand, fontWeight: '700' }}>{codes[shop.id] ? 'Make a new shop code' : 'Show shop code'}</Text>
               </Pressable>
-            )}
+              {shop.status !== 'closed' && (
+                <Pressable accessibilityRole="button" disabled={busy === shop.id} onPress={() => toggle(shop)} style={{ paddingVertical: 6, opacity: busy === shop.id ? 0.5 : 1 }}>
+                  <Text style={{ color: shop.status === 'suspended' ? colors.brand : colors.bad, fontWeight: '700' }}>{shop.status === 'suspended' ? 'Resume payments' : 'Pause payments'}</Text>
+                </Pressable>
+              )}
+            </View>
           </View>
         ))}
       </View>
@@ -418,6 +456,11 @@ function shortDateTime(iso: string) {
 
 const s = StyleSheet.create({
   wrap: { maxWidth: 900, alignSelf: 'center', width: '100%' },
+  bar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 2 },
+  barLink: { fontWeight: '700', color: colors.brand, fontSize: 15 },
+  codeBox: { backgroundColor: colors.ink, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 16, gap: 4, marginTop: 4 },
+  codeText: { color: '#fff', fontWeight: '800', fontSize: 30, letterSpacing: 6 },
+  codeHint: { color: '#D9DEEC', fontSize: 12 },
   tabRow: { gap: 8, paddingVertical: 2 },
   tab: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff' },
   tabOn: { backgroundColor: colors.ink, borderColor: colors.ink },

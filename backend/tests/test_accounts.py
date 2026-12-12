@@ -177,3 +177,10 @@ def test_ensure_columns_adds_missing_nullable_columns():
     assert ensure_columns(eng, Base.metadata) == ["merchants.address"]
     assert "address" in {c["name"] for c in inspect(eng).get_columns("merchants")}
     assert ensure_columns(eng, Base.metadata) == []
+
+
+def test_auth_exists_tells_the_screen_whether_to_create_a_shop(client):
+    assert client.get("/v1/auth/exists", params={"email": "nobody@example.com"}).json() == {"exists": False}
+    sign_in(client)
+    assert client.get("/v1/auth/exists", params={"email": "  Owner@Example.com "}).json() == {"exists": True}
+    assert client.get("/v1/auth/exists", params={"email": "nope"}).status_code == 422

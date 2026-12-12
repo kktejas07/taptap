@@ -27,6 +27,18 @@ export type Device = { id: string; label: string; added_at: string };
 export type Daily = { currency: string; data: { date: string; payments_captured: number; gross_minor: number; refunded_minor: number; net_minor: number }[] };
 
 /** Calls that need no session: sign-in codes and joining a shop. */
+export async function publicGet<T>(baseUrl: string, path: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(baseUrl.replace(/\/+$/, '') + path);
+  } catch {
+    throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiFailure(res.status, data?.error?.code ?? 'error', data?.error?.message ?? `Request failed (${res.status})`);
+  return data as T;
+}
+
 export async function publicPost<T>(baseUrl: string, path: string, body: unknown): Promise<T> {
   let res: Response;
   try {
@@ -112,6 +124,7 @@ export class TapPayApi {
   adminMerchants = (q = '') => this.call<{ data: AdminShop[] }>(`/v1/admin/merchants?q=${encodeURIComponent(q)}`).then((r) => r.data);
   adminReview = () => this.call<{ data: AdminReview[] }>('/v1/admin/review').then((r) => r.data);
   adminSetStatus = (id: string, status: 'active' | 'suspended') => this.send<{ id: string; status: string }>('POST', `/v1/admin/merchants/${id}/status`, { status });
+  adminJoinCode = (id: string) => this.send<{ code: string; expires_in_seconds: number }>('POST', `/v1/admin/merchants/${id}/join-code`, {});
   adminKyc = (state: 'all' | 'pending' | 'reviewed' | 'rejected' = 'all') =>
     this.call<{ counts: Record<'pending' | 'reviewed' | 'rejected', number>; data: AdminKyc[] }>(`/v1/admin/kyc?state=${state}`);
   adminPayments = (params: { q?: string; state?: string } = {}) => {
@@ -151,7 +164,7 @@ export type WalletRequest = { payment_id: string; shop: string; amount_minor: nu
 
 export type AdminOverview = { shops: number; suspended: number; needs_review: number; avg_rating: number | null;
   days: { date: string; currency: string; payments: number; gross_minor: number }[] };
-export type AdminShop = { id: string; name: string; country: string; business_type: string | null; status: string; payout: 'upi' | 'bank' | null;
+export type AdminShop = { id: string; name: string; country: string; business_type: string | null; status: string; referral_code: string; payout: 'upi' | 'bank' | null;
   payout_status: string | null; kyc_status: string | null; id_review: string | null; kyc_doc: string | null; kyc_last4: string | null;
   created_at: string; last_30d_payments: number; last_30d_gross_minor: number };
 export type AdminKyc = { id: string; name: string; country: string; business_type: string | null; status: string;

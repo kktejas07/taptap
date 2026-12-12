@@ -98,3 +98,21 @@ def test_kyc_and_payments_lists(client):
     assert client.get("/v1/admin/payments", params={"state": "captured"}, headers=auth(boss)).json()["data"]
     assert client.get("/v1/admin/payments", params={"q": "Docs"}, headers=auth(boss)).json()["data"]
     assert client.get("/v1/admin/payments", headers=auth(t)).status_code == 403
+
+
+def test_admin_issues_a_shop_code_for_a_staff_phone(client):
+    t, m = shop(client, "code@example.com", "Code Shop")
+    boss = sign_in(client, "boss@example.com")
+
+    listed = client.get("/v1/admin/merchants", params={"q": "Code Shop"}, headers=auth(boss)).json()["data"]
+    assert listed[0]["referral_code"].startswith("TAP")
+
+    made = client.post(f"/v1/admin/merchants/{m['id']}/join-code", headers=auth(boss))
+    assert made.status_code == 201
+    code = made.json()["code"]
+    assert code.isdigit() and len(code) == 6
+    joined = client.post("/v1/join", json={"code": code, "name": "Counter phone"})
+    assert joined.status_code == 200 and joined.json()["merchant"]["id"] == m["id"]
+
+    assert client.post(f"/v1/admin/merchants/{m['id']}/join-code", headers=auth(t)).status_code == 403
+    assert client.post("/v1/admin/merchants/nope/join-code", headers=auth(boss)).status_code == 404
