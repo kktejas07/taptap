@@ -6,6 +6,7 @@ import { LockGate } from '../lib/lock';
 import { PushAuto } from '../lib/pushAuto';
 import { SessionProvider, useSession } from '../lib/session';
 import { TerminalGate } from '../lib/terminal';
+import { ToastProvider } from '../lib/toast';
 
 // Screens that work without being signed in. Everything else needs a session.
 const PUBLIC = new Set(['', 'index', 'welcome', 'sign-in', 'code', 'join', 'setup', 'terms', 'help']);
@@ -22,6 +23,7 @@ function Gate({ children }: { children: React.ReactNode }) {
 
 export default function Root() {
   return (
+    <ToastProvider>
     <I18nProvider>
     <SessionProvider>
       <Gate>
@@ -67,5 +69,6 @@ export default function Root() {
       </Gate>
     </SessionProvider>
     </I18nProvider>
+    </ToastProvider>
   );
 }

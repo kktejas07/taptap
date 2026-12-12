@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { useToast } from '../lib/toast';
 import type { AdminKyc, AdminOverview, AdminPayment, AdminShop, TapCase } from '../lib/api';
 import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
@@ -13,33 +14,40 @@ type Tab = 'overview' | 'shops' | 'kyc' | 'payments' | 'tap';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'shops', label: 'Shops' },
-  { id: 'kyc', label: 'KYC / ID checks' },
+  { id: 'kyc', label: 'ID checks' },
   { id: 'payments', label: 'Payments' },
   { id: 'tap', label: 'Tap cases' },
 ];
 
 export default function Admin() {
   const { api, signOut } = useSession();
+  const { width } = useWindowDimensions();
+  const compact = width < 640;
   const [tab, setTab] = useState<Tab>('overview');
+  const scroll = useRef<ScrollViewInstance>(null);
+  const choose = (next: Tab) => {
+    setTab(next);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
   const leave = async () => {
     try { await api?.logout(); } catch { /* sign out locally anyway */ }
     await signOut();
     router.replace('/');
   };
   return (
-    <ScrollView contentContainerStyle={[form.wrap, s.wrap]} keyboardShouldPersistTaps="handled">
+    <ScrollView ref={scroll} contentContainerStyle={[form.wrap, s.wrap]} keyboardShouldPersistTaps="handled">
       <View style={s.bar}>
         <Text accessibilityRole="link" onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }} style={s.barLink}>‹ Back to app</Text>
         <Text accessibilityRole="link" onPress={leave} style={[s.barLink, { color: colors.bad }]}>Sign out</Text>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={s.tabRow}>
+      <View style={s.tabRow}>
         {TABS.map((t) => (
-          <Pressable key={t.id} accessibilityRole="tab" accessibilityState={{ selected: tab === t.id }} onPress={() => setTab(t.id)}
-            style={[s.tab, tab === t.id && s.tabOn]}>
+          <Pressable key={t.id} accessibilityRole="tab" accessibilityState={{ selected: tab === t.id }} onPress={() => choose(t.id)}
+            style={[s.tab, compact && s.tabCompact, tab === t.id && s.tabOn]}>
             <Text style={[s.tabText, tab === t.id && s.tabTextOn]}>{t.label}</Text>
           </Pressable>
         ))}
-      </ScrollView>
+      </View>
 
       {tab === 'overview' && <Overview go={setTab} />}
       {tab === 'shops' && <Shops />}
@@ -58,12 +66,13 @@ function Overview({ go }: { go: (t: Tab) => void }) {
   const { api } = useSession();
   const [ov, setOv] = useState<AdminOverview | null>(null);
   const [kyc, setKyc] = useState<{ pending: number; reviewed: number; rejected: number } | null>(null);
+  const [recent, setRecent] = useState<AdminPayment[]>([]);
   const [err, setErr] = useState('');
 
   useEffect(() => {
     let live = true;
-    Promise.all([api!.adminOverview(), api!.adminKyc('all')])
-      .then(([o, k]) => { if (!live) return; setOv(o); setKyc(k.counts); })
+    Promise.all([api!.adminOverview(), api!.adminKyc('all'), api!.adminPayments({})])
+      .then(([o, k, pay]) => { if (!live) return; setOv(o); setKyc(k.counts); setRecent(pay.slice(0, 5)); })
       .catch((e: any) => { if (live) setErr(e.message ?? 'Could not load'); });
     return () => { live = false; };
   }, [api]);
@@ -99,10 +108,20 @@ function Overview({ go }: { go: (t: Tab) => void }) {
         </View>
       </Section>
 
-      <Section title="What needs a person">
+      <Section title="Latest payments">
         <View style={form.card}>
-          <Row a="Payments flagged for review" b="Look at the payment" c={String(ov?.needs_review ?? 0)} />
-          <Row a="ID documents waiting" b="Approve or reject" c={String(kyc?.pending ?? 0)} last />
+          {recent.length === 0 && <Text style={[form.mute, { paddingVertical: 14 }]}>No payments yet.</Text>}
+          {recent.map((p, i) => (
+            <View key={p.payment_id} style={[{
+              flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12,
+            }, i < recent.length - 1 && { borderBottomWidth: 1, borderBottomColor: colors.line }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontWeight: '700', color: colors.ink }}>{p.shop}</Text>
+                <Text style={form.mute}>{stateLabel(p.state)} · {shortDateTime(p.created_at)}</Text>
+              </View>
+              <Text style={{ fontWeight: '800', color: colors.ink }}>{formatMinor(p.amount_minor, p.currency)}</Text>
+            </View>
+          ))}
         </View>
       </Section>
     </>
@@ -115,6 +134,7 @@ function Overview({ go }: { go: (t: Tab) => void }) {
 
 function Shops() {
   const { api } = useSession();
+  const toast = useToast();
   const [shops, setShops] = useState<AdminShop[]>([]);
   const [q, setQ] = useState('');
   const [err, setErr] = useState('');
@@ -123,19 +143,24 @@ function Shops() {
 
   const load = useCallback(async (query = '') => {
     try { setShops(await api!.adminMerchants(query)); setErr(''); }
-    catch (e: any) { setErr(e.message ?? 'Could not load'); }
-  }, [api]);
+    catch (e: any) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); }
+  }, [api, toast]);
 
   useEffect(() => {
     let live = true;
-    api!.adminMerchants('').then((r) => { if (live) setShops(r); }).catch((e: any) => { if (live) setErr(e.message ?? 'Could not load'); });
+    api!.adminMerchants('').then((r) => { if (live) setShops(r); })
+      .catch((e: any) => { if (live) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); } });
     return () => { live = false; };
-  }, [api]);
+  }, [api, toast]);
 
   async function toggle(shop: AdminShop) {
     setBusy(shop.id);
-    try { await api!.adminSetStatus(shop.id, shop.status === 'suspended' ? 'active' : 'suspended'); await load(q); }
-    catch (e: any) { setErr(e.message ?? 'Could not change status'); }
+    try {
+      await api!.adminSetStatus(shop.id, shop.status === 'suspended' ? 'active' : 'suspended');
+      toast(shop.status === 'suspended' ? `${shop.name} can take payments again` : `${shop.name} is paused`, 'ok');
+      await load(q);
+    }
+    catch (e: any) { const m = e.message ?? 'Could not change status'; setErr(m); toast(m); }
     finally { setBusy(''); }
   }
 
@@ -145,7 +170,7 @@ function Shops() {
       const r = await api!.adminJoinCode(shop.id);
       setCodes((c) => ({ ...c, [shop.id]: r.code }));
       setErr('');
-    } catch (e: any) { setErr(e.message ?? 'Could not make a shop code'); }
+    } catch (e: any) { const m = e.message ?? 'Could not make a shop code'; setErr(m); toast(m); }
     finally { setBusy(''); }
   }
 
@@ -202,6 +227,7 @@ function Shops() {
 
 function Kyc() {
   const { api } = useSession();
+  const toast = useToast();
   const [all, setAll] = useState<AdminKyc[]>([]);
   const [counts, setCounts] = useState({ pending: 0, reviewed: 0, rejected: 0 });
   const [state, setState] = useState<'pending' | 'reviewed' | 'rejected' | 'all'>('pending');
@@ -211,9 +237,9 @@ function Kyc() {
     let live = true;
     api!.adminKyc('all')
       .then((r) => { if (live) { setAll(r.data); setCounts(r.counts); } })
-      .catch((e: any) => { if (live) setErr(e.message ?? 'Could not load'); });
+      .catch((e: any) => { if (live) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); } });
     return () => { live = false; };
-  }, [api]);
+  }, [api, toast]);
 
   const shown = state === 'all' ? all : all.filter((m) => kycState(m) === state);
 
@@ -261,6 +287,7 @@ const PAYMENT_FILTERS: { id: string; label: string }[] = [
 
 function Payments() {
   const { api } = useSession();
+  const toast = useToast();
   const [rows, setRows] = useState<AdminPayment[]>([]);
   const [state, setState] = useState('all');
   const [q, setQ] = useState('');
@@ -268,14 +295,15 @@ function Payments() {
 
   const load = useCallback(async (st: string, query: string) => {
     try { setRows(await api!.adminPayments({ state: st, q: query })); setErr(''); }
-    catch (e: any) { setErr(e.message ?? 'Could not load'); }
-  }, [api]);
+    catch (e: any) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); }
+  }, [api, toast]);
 
   useEffect(() => {
     let live = true;
-    api!.adminPayments({}).then((r) => { if (live) setRows(r); }).catch((e: any) => { if (live) setErr(e.message ?? 'Could not load'); });
+    api!.adminPayments({}).then((r) => { if (live) setRows(r); })
+      .catch((e: any) => { if (live) { const m = e.message ?? 'Could not load'; setErr(m); toast(m); } });
     return () => { live = false; };
-  }, [api]);
+  }, [api, toast]);
 
   return (
     <>
@@ -312,40 +340,51 @@ function Payments() {
 
 function TapPanel() {
   const { api } = useSession();
+  const toast = useToast();
   const [cases, setCases] = useState<TapCase[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<'pending_human' | 'approved' | 'rejected' | 'all'>('pending_human');
-  const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async (status = filter) => {
     try { setCases(await api!.tapCases(status)); setErr(''); }
-    catch (e: any) { setErr(e.message ?? 'Could not load Tap'); }
-  }, [api, filter]);
+    catch (e: any) { const m = e.message ?? 'Could not load Tap'; setErr(m); toast(m); }
+  }, [api, filter, toast]);
 
   useEffect(() => {
     let live = true;
-    api!.tapCases(filter).then((c) => { if (live) setCases(c); }).catch((e: any) => { if (live) setErr(e.message ?? 'Could not load Tap'); });
+    api!.tapCases(filter).then((c) => { if (live) setCases(c); })
+      .catch((e: any) => { if (live) { const m = e.message ?? 'Could not load Tap'; setErr(m); toast(m); } });
     return () => { live = false; };
-  }, [api, filter]);
+  }, [api, filter, toast]);
 
   async function run() {
-    setBusy(true); setErr(''); setMsg('');
-    try { const r = await api!.tapRun(); setMsg(r.opened ? `Tap opened ${r.opened} new case${r.opened === 1 ? '' : 's'}.` : 'Tap found nothing new.'); await load(); }
-    catch (e: any) { setErr(e.message ?? 'Could not run the audit'); } finally { setBusy(false); }
+    setBusy(true); setErr('');
+    try {
+      const r = await api!.tapRun();
+      toast(r.opened ? `Tap opened ${r.opened} new case${r.opened === 1 ? '' : 's'}.` : 'Tap found nothing new.', 'ok');
+      await load();
+    }
+    catch (e: any) { const m = e.message ?? 'Could not run the audit'; setErr(m); toast(m); } finally { setBusy(false); }
   }
   async function decide(c: TapCase, decision: 'approve' | 'reject') {
-    setErr(''); setMsg('');
-    try { await api!.tapDecide(c.id, decision, notes[c.id] ?? ''); setMsg(decision === 'approve' ? 'Approved.' : 'Rejected.'); await load(); }
-    catch (e: any) { setErr(e.message ?? 'Could not save your decision'); await load(); }
+    setErr('');
+    try {
+      await api!.tapDecide(c.id, decision, notes[c.id] ?? '');
+      toast(decision === 'approve' ? 'Approved.' : 'Rejected.', 'ok');
+      await load();
+    } catch (e: any) {
+      const m = e.message ?? 'Could not save your decision';
+      setErr(m); toast(m);
+      await load();
+    }
   }
   const tone = (r: string) => (r === 'high' ? colors.bad : r === 'medium' ? '#B7791F' : colors.ok);
 
   return (
     <>
       <Text style={form.mute}>Tap checks payouts, ID documents and shops, then recommends. It never changes anything by itself. You decide.</Text>
-      {!!msg && <Text style={form.ok}>{msg}</Text>}
       {!!err && <Text style={form.err}>{err}</Text>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         {([['pending_human', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['all', 'All']] as const).map(([id, label]) => (
@@ -461,10 +500,11 @@ const s = StyleSheet.create({
   codeBox: { backgroundColor: colors.ink, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 16, gap: 4, marginTop: 4 },
   codeText: { color: '#fff', fontWeight: '800', fontSize: 30, letterSpacing: 6 },
   codeHint: { color: '#D9DEEC', fontSize: 12 },
-  tabRow: { gap: 8, paddingVertical: 2 },
-  tab: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff' },
+  tabRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 2 },
+  tab: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  tabCompact: { flexGrow: 1, flexBasis: '30%' },
   tabOn: { backgroundColor: colors.ink, borderColor: colors.ink },
-  tabText: { fontWeight: '700', color: colors.ink, fontSize: 14 },
+  tabText: { fontWeight: '700', color: colors.ink, fontSize: 14, textAlign: 'center' },
   tabTextOn: { color: '#fff' },
   jump: { flexGrow: 1, flexBasis: 130, minHeight: 46 },
   chip: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff' },
