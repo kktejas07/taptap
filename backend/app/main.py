@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import accounts, admin, invoices, ledger, limits, mailer, push, service, summary, wallet, webhooks_out
+from . import accounts, admin, email_templates, invoices, ledger, limits, mailer, push, service, summary, wallet, webhooks_out
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import SessionLocal, engine, ensure_columns, get_db
@@ -282,18 +282,12 @@ def email_receipt(payment_id: str, body: ReceiptEmail, request: Request, p: Prin
     if sent >= MAX_RECEIPT_EMAILS:
         raise ApiError(429, "too_many_receipts", "This receipt has already been emailed 3 times")
     r = _receipt(payment, get_settings().public_base_url or str(request.base_url))
-    amount = f"{payment.currency} {payment.amount_minor / 100:,.2f}"
     shop = payment.merchant.name
-    text = (f"Thank you for your payment of {amount} to {shop}.\n\nReceipt no. {r['receipt_no']}\n"
-            f"View, print or save your receipt: {r['url']}\n\nThis receipt holds no card or account details.")
-    page = (f'<div style="font-family:Roboto,Arial,sans-serif;color:#0F1A3D;max-width:420px">'
-            f'<h2 style="margin:0 0 4px">{html.escape(shop)}</h2><p style="margin:0">Payment receipt</p>'
-            f'<p style="font-size:36px;font-weight:900;margin:14px 0">{amount}</p><p>Receipt no. {r["receipt_no"]}</p>'
-            f'<p><a href="{html.escape(r["url"])}" style="background:#2447F9;color:#fff;text-decoration:none;padding:14px 22px;'
-            f'border-radius:14px;font-weight:700;display:inline-block">View receipt</a></p>'
-            f'<p style="color:#55607A;font-size:13px">Collected with Tap Tap. This receipt holds no card or account details.</p></div>')
+    subject, text, page = email_templates.receipt(
+        shop=shop, amount_minor=payment.amount_minor, currency=payment.currency, receipt_no=r["receipt_no"],
+        url=r["url"], method=payment.method, paid_at=payment.created_at, refunded_minor=payment.refunded_minor)
     try:
-        mailer.send_email(body.to.strip(), f"Your receipt from {shop}", text, page)
+        mailer.send_email(body.to.strip(), subject, text, page)
     except mailer.MailError as exc:
         status = {"invalid_email": 422, "email_not_configured": 503}.get(exc.code, 502)
         raise ApiError(status, exc.code, str(exc) if exc.code != "email_failed" else "The receipt could not be emailed. Try again.") from exc

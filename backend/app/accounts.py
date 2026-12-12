@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import admin, kyc, limits, mailer, phone as phonefmt, service, tap, tax
+from . import admin, email_templates, kyc, limits, mailer, phone as phonefmt, service, tap, tax
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import get_db
@@ -109,13 +109,8 @@ def auth_start(body: AuthStart, request: Request, db: Session = Depends(get_db))
         out["dev_code"] = code  # test servers only: lets the app be tried without a mail server
     else:
         try:
-            mailer.send_email(
-                email, "Your Tap Tap sign-in code",
-                f"Your Tap Tap sign-in code is {code}. It works for 10 minutes.\n\n"
-                "Tap Tap staff will never ask you for this code. If you did not ask for it, ignore this email.",
-                f'<div style="font-family:Roboto,Arial,sans-serif;color:#0F1A3D"><p>Your Tap Tap sign-in code is</p>'
-                f'<p style="font-size:36px;font-weight:900;letter-spacing:6px;margin:8px 0">{code}</p>'
-                f'<p>It works for 10 minutes. Tap Tap staff will never ask you for this code.</p></div>')
+            subject, text, page = email_templates.sign_in_code(code, int(CODE_TTL.total_seconds() // 60))
+            mailer.send_email(email, subject, text, page)
         except mailer.MailError as exc:
             status = 503 if exc.code == "email_not_configured" else 502
             raise ApiError(status, exc.code, "We could not send the sign-in email. Try again shortly.") from exc
@@ -226,12 +221,8 @@ def phone_start(body: PhoneStart, request: Request, p: Principal = Depends(requi
         out["dev_code"] = code
     else:
         try:
-            mailer.send_email(
-                user.email, "Your Tap Tap phone confirmation code",
-                f"Your code to confirm the phone number {phone} is {code}. It works for 10 minutes.\n\nTap Tap staff will never ask you for this code.",
-                f'<div style="font-family:Roboto,Arial,sans-serif;color:#0F1A3D"><p>Your code to confirm {phone} is</p>'
-                f'<p style="font-size:36px;font-weight:900;letter-spacing:6px;margin:8px 0">{code}</p>'
-                f'<p>It works for 10 minutes. Tap Tap staff will never ask you for this code.</p></div>')
+            subject, text, page = email_templates.phone_code(phone, code, int(CODE_TTL.total_seconds() // 60))
+            mailer.send_email(user.email, subject, text, page)
         except mailer.MailError as exc:
             raise ApiError(503 if exc.code == "email_not_configured" else 502, exc.code, "We could not send the email. Try again shortly.") from exc
     db.add(PhoneCode(user_id=user.id, phone=phone, code_hash=_code_hash(f"{user.id}:{phone}", code), expires_at=utcnow() + CODE_TTL))

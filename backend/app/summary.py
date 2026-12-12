@@ -1,14 +1,13 @@
 """Daily sales summary email to shop owners: the previous UTC day, once per shop, only if there were sales."""
 from __future__ import annotations
 
-import html
 from datetime import datetime, time, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import mailer, service
+from . import email_templates, mailer, service
 from .config import get_settings
 from .models import DailySummarySent, Merchant, User
 
@@ -45,16 +44,12 @@ def send_daily_summaries(db: Session, now: datetime | None = None) -> int:
             if (u.notifications or {}).get("daily_summary", True) is False:
                 continue
             cur = out["currency"]
-            methods = ", ".join(f"{k.replace('_', ' ')} {v['count']}" for k, v in out["by_method"].items())
-            text = (f"Sales for {m.name} on {day:%d %b %Y} (UTC day)\n\nPayments: {out['payments_captured']}\n"
-                    f"Total: {_money(out['gross_minor'], cur)}\nRefunded: {_money(out['refunded_minor'], cur)}\n"
-                    f"Net: {_money(out['net_minor'], cur)}\nBy method: {methods}\n\nSent by Tap Tap. Turn this off in Notifications.")
-            page = (f'<div style="font-family:Roboto,Arial,sans-serif;color:#0F1A3D;max-width:420px"><h2 style="margin:0 0 4px">{html.escape(m.name)}</h2>'
-                    f'<p style="margin:0">Sales on {day:%d %b %Y} (UTC day)</p><p style="font-size:34px;font-weight:900;margin:14px 0">{_money(out["net_minor"], cur)}</p>'
-                    f'<p>{out["payments_captured"]} payments · refunded {_money(out["refunded_minor"], cur)}<br>{html.escape(methods)}</p>'
-                    f'<p style="color:#55607A;font-size:13px">Sent by Tap Tap. Turn this off in Notifications.</p></div>')
+            subject, text, page = email_templates.daily_summary(
+                shop=m.name, day=day, currency=cur, payments=out["payments_captured"],
+                gross_minor=out["gross_minor"], refunded_minor=out["refunded_minor"],
+                net_minor=out["net_minor"], methods=out["by_method"])
             try:
-                mailer.send_email(u.email, f"Tap Tap sales for {day:%d %b}: {_money(out['net_minor'], cur)}", text, page)
+                mailer.send_email(u.email, subject, text, page)
                 sent += 1
             except mailer.MailError:
                 pass

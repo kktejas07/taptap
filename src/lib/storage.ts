@@ -12,6 +12,10 @@ const WELCOMED = 'tappay.welcomed';
 /** Server URL baked in at build time (EXPO_PUBLIC_API_URL), used as the default on the Connect screen. */
 export const DEFAULT_API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').trim().replace(/\/+$/, '');
 
+/** Public web address of this app, used for QR codes and links that any phone camera can open. */
+export const PUBLIC_APP_URL = (process.env.EXPO_PUBLIC_APP_URL ?? 'https://taptap.studentalumni.ai')
+  .trim().replace(/\/+$/, '');
+
 // Phones keep the device token in the OS keystore. The web build has no keystore, so it uses the browser's
 // localStorage: fine for a short-lived, refund-less device token, but do not use shared computers.
 export const store = {

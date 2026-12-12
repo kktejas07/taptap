@@ -13,6 +13,8 @@ COPY . .
 # Inlined into the web bundle at build time. Set it as a build arg in Dokploy.
 ARG EXPO_PUBLIC_API_URL=""
 ENV EXPO_PUBLIC_API_URL=$EXPO_PUBLIC_API_URL
+ARG EXPO_PUBLIC_APP_URL=""
+ENV EXPO_PUBLIC_APP_URL=$EXPO_PUBLIC_APP_URL
 
 RUN npx expo export -p web
 

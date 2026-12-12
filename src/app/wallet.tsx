@@ -7,6 +7,7 @@ import type { WalletRequest } from '../lib/api';
 import { Logo } from '../lib/Logo';
 import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
+import { PUBLIC_APP_URL } from '../lib/storage';
 import { Button, colors, form } from '../lib/ui';
 
 /** Pay with Tap Tap: show a short-lived code at the counter, then approve the exact amount here.
@@ -71,7 +72,7 @@ export default function Wallet() {
         {requests.length === 0 && (
           <View style={s.card}>
             <Text style={s.h}>Show this code to pay</Text>
-            {code ? <QRCode value={`taptap:${code}`} size={190} /> : <View style={{ height: 190 }} />}
+            {code ? <QRCode value={`${PUBLIC_APP_URL}/pay/${code}`} size={190} /> : <View style={{ height: 190 }} />}
             <Text selectable style={s.code}>{code ? `${code.slice(0, 3)} ${code.slice(3)}` : '··· ···'}</Text>
             <Text style={[form.mute, { textAlign: 'center' }]}>The shop types or scans it. The code works once and changes every 2 minutes.</Text>
             <Button title="New code" kind="ghost" onPress={() => setCodeNonce((n) => n + 1)} style={{ alignSelf: 'stretch' }} />

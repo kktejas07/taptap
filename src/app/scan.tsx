@@ -5,7 +5,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, colors } from '../lib/ui';
 
-/** The shop scans the QR on the customer's Tap Tap screen. It holds the 6-digit code as `taptap:123456`. */
+/** The shop scans the QR on the customer's Tap Tap screen. It holds a link ending in the 6-digit code,
+ *  so any phone camera can open it; the older `taptap:123456` form is still accepted. */
 export default function Scan() {
   const [permission, requestPermission] = useCameraPermissions();
   const [note, setNote] = useState('');
@@ -13,10 +14,13 @@ export default function Scan() {
 
   function onScanned({ data }: { data: string }) {
     if (done.current) return;
-    const m = /^taptap:(\d{6})$/.exec(data.trim());
-    if (!m) { setNote("That is not a Tap Tap code. Ask the customer to open Pay with Tap Tap."); return; }
+    const raw = data.trim();
+    const direct = /^(?:taptap:)?(\d{6})$/.exec(raw);
+    const link = /\/pay\/(\d{6})(?:[?#].*)?$/.exec(raw);
+    const code = direct?.[1] ?? link?.[1];
+    if (!code) { setNote("That is not a Tap Tap code. Ask the customer to open Pay with Tap Tap."); return; }
     done.current = true;
-    router.dismissTo({ pathname: '/', params: { code: m[1] } });
+    router.dismissTo({ pathname: '/', params: { code } });
   }
 
   if (!permission) return <SafeAreaView style={s.wrap} />;
