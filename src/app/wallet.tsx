@@ -21,6 +21,14 @@ export default function Wallet() {
   const [tick, setTick] = useState(0);
   const [busyId, setBusyId] = useState('');
   const [err, setErr] = useState('');
+  const [admin, setAdmin] = useState(false);
+
+  // The owner key is the same in customer mode, so an admin can open the dashboard from here too.
+  useEffect(() => {
+    let live = true;
+    api?.me().then((m) => { if (live) setAdmin(!!m.user?.is_admin); }).catch(() => {});
+    return () => { live = false; };
+  }, [api]);
 
   // A fresh code now, and again shortly before it expires.
   useEffect(() => {
@@ -56,7 +64,14 @@ export default function Wallet() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView contentContainerStyle={form.wrap}>
-        <View style={s.top}><Logo /><Text style={form.mute}>{config?.email}</Text></View>
+        <View style={s.top}>
+          <Logo />
+          <View style={s.who}>
+            <Text style={form.mute}>{config?.email}</Text>
+            <Text accessibilityRole="link" onPress={() => router.push('/settings')} style={s.link}>Settings</Text>
+            {admin && <Text accessibilityRole="link" onPress={() => router.push('/admin')} style={s.link}>Admin dashboard</Text>}
+          </View>
+        </View>
 
         {requests.map((r) => (
           <View key={r.payment_id} style={s.request}>
@@ -102,7 +117,9 @@ export default function Wallet() {
 }
 
 const s = StyleSheet.create({
-  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 },
+  who: { alignItems: 'flex-end', gap: 2 },
+  link: { color: colors.brand, fontWeight: '700', fontSize: 13 },
   card: { backgroundColor: colors.card, borderRadius: 28, borderWidth: 1, borderColor: colors.line, padding: 22, alignItems: 'center', gap: 12 },
   h: { fontSize: 22, fontWeight: '800', color: colors.ink },
   code: { fontSize: 40, fontWeight: '800', color: colors.ink, letterSpacing: 4 },

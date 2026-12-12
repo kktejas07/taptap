@@ -48,7 +48,7 @@ export default function Settings() {
       )}
       <View style={form.card}>
         {isOwner && <RowLink title={t('payWithTapTap')} sub="Show your code to pay at another shop" onPress={() => router.push('/wallet')} />}
-        {isOwner && me?.user?.is_admin && <RowLink title="Admin dashboard" sub="All shops, volume and checks" onPress={() => router.push('/admin')} />}
+        {me?.user?.is_admin && <RowLink title="Admin dashboard" sub="All shops, volume and checks" onPress={() => router.push('/admin')} />}
         <RowLink title={t('language')} sub={lang.toUpperCase()} onPress={() => router.push('/language')} />
         <RowLink title={t('salesByDay')} sub="The last 7 days" onPress={() => router.push('/daily')} />
         <RowLink title={t('referShop')} sub="Share your code with another owner" onPress={() => router.push('/refer')} />
