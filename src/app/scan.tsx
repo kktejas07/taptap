@@ -1,5 +1,5 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import { Button, colors } from '../lib/ui';
 /** The shop scans the QR on the customer's Tap Tap screen. It holds a link ending in the 6-digit code,
  *  so any phone camera can open it; the older `taptap:123456` form is still accepted. */
 export default function Scan() {
+  const { amount } = useLocalSearchParams<{ amount?: string }>();
   const [permission, requestPermission] = useCameraPermissions();
   const [note, setNote] = useState('');
   const done = useRef(false);
@@ -20,7 +21,7 @@ export default function Scan() {
     const code = direct?.[1] ?? link?.[1];
     if (!code) { setNote("That is not a Tap Tap code. Ask the customer to open Pay with Tap Tap."); return; }
     done.current = true;
-    router.dismissTo({ pathname: '/', params: { code } });
+    router.dismissTo({ pathname: '/collect', params: { code, amount } });
   }
 
   if (!permission) return <SafeAreaView style={s.wrap} />;

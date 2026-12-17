@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
-import type { WalletRequest } from '../lib/api';
+import type { SavedMethod, WalletRequest } from '../lib/api';
 import { Logo } from '../lib/Logo';
 import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
@@ -11,7 +11,7 @@ import { PUBLIC_APP_URL } from '../lib/storage';
 import { Button, colors, form } from '../lib/ui';
 
 /** Pay with Tap Tap: show a short-lived code at the counter, then approve the exact amount here.
- *  Nothing is charged until the customer presses Approve. No card or balance is kept by Tap Tap. */
+ *  Nothing is charged until the customer presses Approve. No balance is kept by Tap Tap. */
 export default function Wallet() {
   const { api, config, signOut } = useSession();
   const [code, setCode] = useState('');
@@ -22,6 +22,27 @@ export default function Wallet() {
   const [busyId, setBusyId] = useState('');
   const [err, setErr] = useState('');
   const [admin, setAdmin] = useState(false);
+  const [methods, setMethods] = useState<SavedMethod[]>([]);
+  const [adding, setAdding] = useState<'' | 'card' | 'upi'>('');
+  const [brand, setBrand] = useState('');
+  const [last4, setLast4] = useState('');
+  const [vpa, setVpa] = useState('');
+  const [methodTick, setMethodTick] = useState(0);
+  useEffect(() => {
+    let live = true;
+    api?.walletMethods().then((m) => { if (live) setMethods(m); }).catch(() => {});
+    return () => { live = false; };
+  }, [api, methodTick]);
+  async function saveMethod() {
+    setErr('');
+    try {
+      await api!.addMethod(adding === 'card' ? { kind: 'card', label: brand, last4 } : { kind: 'upi', upi_id: vpa });
+      setAdding(''); setBrand(''); setLast4(''); setVpa(''); setMethodTick((n) => n + 1);
+    } catch (e: any) { setErr(e.message ?? 'Could not save'); }
+  }
+  async function dropMethod(id: string) {
+    try { await api!.removeMethod(id); setMethodTick((n) => n + 1); } catch (e: any) { setErr(e.message ?? 'Could not remove'); }
+  }
 
   // The owner key is the same in customer mode, so an admin can open the dashboard from here too.
   useEffect(() => {
@@ -78,7 +99,8 @@ export default function Wallet() {
             <Text style={s.light}>{r.shop} is asking for</Text>
             <Text style={s.amount}>{formatMinor(r.amount_minor, r.currency)}</Text>
             <Text style={s.light}>Check the shop and the amount. Nothing is paid until you approve.</Text>
-            <Button title={`Approve ${formatMinor(r.amount_minor, r.currency)}`} onPress={() => decide(r.payment_id, 'approve')}
+            {r.has_method === false && <Text style={[s.light, { fontWeight: '800' }]}>Add a card or UPI ID below to pay with your wallet.</Text>}
+            <Button title={`Approve ${formatMinor(r.amount_minor, r.currency)}`} onPress={() => decide(r.payment_id, 'approve')} disabled={r.has_method === false}
               busy={busyId === r.payment_id + 'approve'} style={{ backgroundColor: '#fff' }} textColor={colors.ink} />
             <Button title="Decline" kind="ghost" onDark onPress={() => decide(r.payment_id, 'decline')} busy={busyId === r.payment_id + 'decline'} />
           </View>
@@ -95,6 +117,34 @@ export default function Wallet() {
         )}
         {!!err && <Text style={form.err}>{err}</Text>}
 
+        <Text style={form.section}>Pay with</Text>
+        <View style={form.card}>
+          {methods.length === 0 && <Text style={[form.mute, { paddingVertical: 14 }]}>Nothing saved yet. Add a card or UPI ID to pay from your wallet.</Text>}
+          {methods.map((m, i) => (
+            <View key={m.id} style={[s.row, i < methods.length - 1 && { borderBottomWidth: 1, borderBottomColor: colors.line }]}>
+              <Text style={s.rowTitle}>{m.kind === 'card' ? `${m.label} •••• ${m.last4}` : m.upi_id}</Text>
+              <Text accessibilityRole="button" onPress={() => dropMethod(m.id)} style={s.link}>Remove</Text>
+            </View>
+          ))}
+        </View>
+        {adding ? (
+          <View style={form.card}>
+            {adding === 'card'
+              ? <>
+                  <TextInput value={brand} onChangeText={setBrand} placeholder="Card name, for example Visa" placeholderTextColor="#8A93A8" style={s.input} />
+                  <TextInput value={last4} onChangeText={(v) => setLast4(v.replace(/\D/g, '').slice(0, 4))} keyboardType="number-pad" placeholder="Last 4 digits only" placeholderTextColor="#8A93A8" style={s.input} />
+                </>
+              : <TextInput value={vpa} onChangeText={setVpa} autoCapitalize="none" placeholder="name@bank" placeholderTextColor="#8A93A8" style={s.input} />}
+            <Button title="Save" onPress={saveMethod} disabled={adding === 'card' ? last4.length !== 4 : vpa.length < 5} />
+            <Button title="Cancel" kind="ghost" onPress={() => setAdding('')} />
+          </View>
+        ) : (
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button title="Add card" kind="ghost" onPress={() => setAdding('card')} style={{ flex: 1 }} />
+            <Button title="Add UPI ID" kind="ghost" onPress={() => setAdding('upi')} style={{ flex: 1 }} />
+          </View>
+        )}
+
         <Text style={form.section}>Recent</Text>
         <View style={form.card}>
           {history.length === 0 ? <Text style={[form.mute, { paddingVertical: 14 }]}>No payments yet.</Text> : history.slice(0, 8).map((h, i) => (
@@ -107,7 +157,7 @@ export default function Wallet() {
             </View>
           ))}
         </View>
-        <Text style={[form.mute, { textAlign: 'center' }]}>Tap Tap keeps no card and no balance. You approve every payment yourself.</Text>
+        <Text style={[form.mute, { textAlign: 'center' }]}>Tap Tap keeps no balance and never sees your card number. You approve every payment yourself.</Text>
         {isCustomer
           ? <Button title="Sign out" kind="ghost" onPress={leave} />
           : <Button title="Back to my shop" kind="ghost" onPress={() => router.replace('/')} />}
@@ -127,5 +177,6 @@ const s = StyleSheet.create({
   light: { color: '#fff', textAlign: 'center', fontSize: 15 },
   amount: { color: '#fff', fontSize: 50, fontWeight: '800', textAlign: 'center', letterSpacing: -1.5 },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, gap: 12 },
+  input: { backgroundColor: colors.bg, borderRadius: 14, height: 48, paddingHorizontal: 14, fontSize: 16, color: colors.ink, marginVertical: 4 },
   rowTitle: { fontWeight: '700', fontSize: 17, color: colors.ink },
 });

@@ -1,10 +1,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import { ApiFailure, newIdempotencyKey, type Payment } from '../../lib/api';
-import { WavesIcon } from '../../lib/Art';
+import { PayAlternatives } from '../../lib/PayAlternatives';
+import { Rings } from '../../lib/Rings';
 import { LogoMark } from '../../lib/Logo';
 import { formatMinor } from '../../lib/money';
 import { useSession } from '../../lib/session';
@@ -47,10 +48,23 @@ export default function PaymentScreen() {
 
   const startTap = useCallback(async () => {
     if (!p?.client_token) return;
-    setNote('');
     const r = await tap.collect(p.client_token);
-    if (!r.ok) setNote(r.message ?? 'Tap failed');
+    setNote(r.ok ? '' : r.message ?? 'Tap failed');
   }, [p, tap]);
+
+  // Start the phone's card reader as soon as the screen opens (real card tap only; test mode uses the button).
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (autoTried.current || !p || p.provider === 'mock' || FINAL.has(p.state)) return;
+    if (p.next_action?.type !== 'collect_tap' || !tap.available || !p.client_token) return;
+    autoTried.current = true;
+    tap.collect(p.client_token).then((r) => { if (!r.ok) setNote(r.message ?? 'Tap failed'); });
+  }, [p, tap]);
+
+  async function simulateTap() {
+    setNote('');
+    try { const r = await api!.simulate(id, 'captured'); setP(r.payment); } catch (e) { setNote(e instanceof ApiFailure ? e.message : 'Test tap failed'); }
+  }
 
   async function cancel() {
     try { setP(await api!.cancelPayment(id)); } catch (e) { setNote(e instanceof ApiFailure ? e.message : 'Could not cancel'); }
@@ -128,6 +142,7 @@ export default function PaymentScreen() {
             ? `${p.failure_reason ? p.failure_reason + '. ' : ''}The customer's bank said no. This often means a wrong PIN, a daily limit or not enough balance. No money has moved.`
             : 'No money has moved. If the customer pays this bill later, it will be flagged for a check.'}</Text>
         </View>
+        {declined && p.method === 'taptap' && <PayAlternatives amountMinor={p.amount_minor} from="taptap" showQr onCreated={(nid) => router.replace({ pathname: '/pay/[id]', params: { id: nid } })} />}
         {declined && p.method === 'card_tap' && p.currency === 'INR' && <Button title="Pay by UPI / QR instead" onPress={tryUpi} busy={switching} />}
         <Button title={declined ? 'Try again' : 'New charge'} kind={declined && p.method === 'card_tap' && p.currency === 'INR' ? 'ghost' : undefined} onPress={home} />
       </SafeAreaView>
@@ -160,22 +175,32 @@ export default function PaymentScreen() {
         <View style={s.center}>
           <LogoMark size={110} onDark />
           <Text style={s.tapTitle}>Waiting for the customer to approve</Text>
-          <Text style={s.light}>They see this amount on their own phone and tap Approve. {offline ? 'No internet. Checking again…' : ''}</Text>
+          <Text style={s.light}>They see this amount on their own phone and tap Approve. If they have no saved card or UPI ID, the app asks them to add one first. {offline ? 'No internet. Checking again…' : ''}</Text>
         </View>
       )}
 
       {action?.type === 'collect_tap' && (
         <View style={s.center}>
           <Rings />
-          <Text style={s.tapTitle}>Hold card near the back of this phone</Text>
-          <Text style={s.light}>Contactless cards and phone wallets work.</Text>
-          {tap.available
-            ? <Button title="Start card tap" onPress={startTap} style={{ backgroundColor: '#fff', alignSelf: 'stretch' }} textColor={colors.ink} />
-            : <Text style={s.light}>Card tap needs the full app build, not Expo Go. Use UPI QR for now.</Text>}
+          <Text style={s.tapTitle}>Tap your card or phone</Text>
+          <Text style={s.light}>Hold it near the back of this phone. Contactless cards and phone wallets work.</Text>
+          {p.provider === 'mock'
+            ? <>
+                <Text style={{ color: '#FFD479', fontWeight: '700', textAlign: 'center' }}>Test mode: no real card is read.</Text>
+                <Button title="Simulate the customer's tap" onPress={simulateTap} style={{ backgroundColor: '#fff', alignSelf: 'stretch' }} textColor={colors.ink} />
+              </>
+            : tap.available
+              ? <Button title="Try the tap again" kind="ghost" onDark onPress={startTap} />
+              : <Text style={s.light}>Card tap needs the full app build, not Expo Go.</Text>}
         </View>
       )}
 
       <View style={{ gap: 10 }}>
+        {(action?.type === 'collect_tap' || action?.type === 'await_customer') && (
+          <PayAlternatives amountMinor={p.amount_minor} from={action.type === 'collect_tap' ? 'card_tap' : 'taptap'} cancelId={p.id}
+            showQr={action.type === 'collect_tap' ? (!!note || (p.provider !== 'mock' && !tap.available)) : false}
+            onCreated={(nid) => router.replace({ pathname: '/pay/[id]', params: { id: nid } })} />
+        )}
         {!!note && <Text style={[s.light, { fontWeight: '700' }]}>{note}</Text>}
         <Button title="Cancel payment" kind="ghost" onDark onPress={cancel} />
       </View>
@@ -188,32 +213,6 @@ function Row({ label, value, last }: { label: string; value: string; last?: bool
     <View style={[s.row, !last && { borderBottomWidth: 1, borderBottomColor: '#2A3768' }]}>
       <Text style={{ color: '#C3CBE6', fontSize: 16 }}>{label}</Text>
       <Text style={{ color: '#fff', fontSize: 16, fontWeight: '700' }}>{value}</Text>
-    </View>
-  );
-}
-
-/** Two expanding rings around the contactless symbol. */
-function Rings() {
-  const [a] = useState(() => new Animated.Value(0));
-  const [b] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const run = (v: Animated.Value, delay: number) => Animated.loop(Animated.sequence([
-      Animated.delay(delay),
-      Animated.timing(v, { toValue: 1, duration: 2400, easing: Easing.out(Easing.ease), useNativeDriver: true }),
-    ]));
-    const x = run(a, 0), y = run(b, 1200);
-    x.start(); y.start();
-    return () => { x.stop(); y.stop(); };
-  }, [a, b]);
-  const ring = (v: Animated.Value) => ({
-    transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1.15] }) }],
-    opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.9, 0] }),
-  });
-  return (
-    <View style={s.rings}>
-      <Animated.View style={[s.ring, ring(a)]} />
-      <Animated.View style={[s.ring, ring(b)]} />
-      <View style={s.ringCore}><WavesIcon /></View>
     </View>
   );
 }
@@ -235,7 +234,4 @@ const s = StyleSheet.create({
   qrCard: { backgroundColor: '#fff', borderRadius: 32, padding: 24, alignItems: 'center', gap: 12 },
   qrTitle: { fontSize: 18, fontWeight: '700', color: colors.ink },
   tapTitle: { fontSize: 26, fontWeight: '800', color: '#fff', textAlign: 'center', letterSpacing: -0.5 },
-  rings: { width: 260, height: 260, alignItems: 'center', justifyContent: 'center' },
-  ring: { position: 'absolute', width: 260, height: 260, borderRadius: 130, borderWidth: 4, borderColor: '#fff' },
-  ringCore: { width: 140, height: 140, borderRadius: 70, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
 });
