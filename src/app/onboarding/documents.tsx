@@ -10,7 +10,7 @@ const DOCS: { id: Doc; label: string }[] = [{ id: 'pan', label: 'PAN card' }, { 
 
 /** One photo of an ID. It is read once by a model on our own server and then thrown away. A person approves it. */
 export default function Documents() {
-  const { api } = useSession();
+  const { api, config } = useSession();
   const [doc, setDoc] = useState<Doc>('pan');
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -33,7 +33,7 @@ export default function Documents() {
       <ScrollView contentContainerStyle={form.wrap}>
         <Text style={form.h1}>Thanks</Text>
         <Text style={form.mute}>Your ID is waiting for a person to review it. The photo was not saved.</Text>
-        <Button title="Done" onPress={() => router.replace('/settings')} />
+        <Button title="Done" onPress={() => router.replace(config?.role === 'customer' ? '/wallet' : '/settings')} />
       </ScrollView>
     );
   }

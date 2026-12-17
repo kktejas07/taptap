@@ -173,10 +173,11 @@ def set_status(merchant_id: str, body: StatusIn, _: User = Depends(require_admin
 @router.get("/tap/cases")
 def tap_cases(status: str = Query("pending_human", pattern="^(pending_human|approved|rejected|superseded|all)$"),
               _: User = Depends(require_admin), db: Session = Depends(get_db)):
-    stmt = select(AgentCase, Merchant.name).join(Merchant, Merchant.id == AgentCase.merchant_id).order_by(AgentCase.created_at.desc()).limit(100)
+    stmt = (select(AgentCase, Merchant.name, User.email).outerjoin(Merchant, Merchant.id == AgentCase.merchant_id)
+            .outerjoin(User, User.id == AgentCase.user_id).order_by(AgentCase.created_at.desc()).limit(100))
     if status != "all":
         stmt = stmt.where(AgentCase.status == status)
-    return {"data": [tap.case_dict(c, name) for c, name in db.execute(stmt).all()]}
+    return {"data": [tap.case_dict(c, name or (f"Customer {email}" if email else None)) for c, name, email in db.execute(stmt).all()]}
 
 
 @router.post("/tap/run")
@@ -195,5 +196,8 @@ def tap_decide(case_id: str, body: DecisionIn, admin: User = Depends(require_adm
     case = db.get(AgentCase, case_id)
     if not case:
         raise ApiError(404, "not_found", "Case not found")
-    name = db.get(Merchant, case.merchant_id).name
-    return tap.case_dict(tap.decide(db, case, admin, body.decision, body.note), name)
+    done = tap.decide(db, case, admin, body.decision, body.note)
+    if done.user_id:
+        u = db.get(User, done.user_id)
+        return tap.case_dict(done, f"Customer {u.email}" if u else None)
+    return tap.case_dict(done, db.get(Merchant, done.merchant_id).name)

@@ -44,7 +44,7 @@ def get_adapter(name: str) -> ProviderAdapter:
             s.phonepe_webhook_username, s.phonepe_webhook_password, s.phonepe_env,
         )
     elif name == "razorpay":
-        adapter = RazorpayAdapter(s.razorpay_key_id, s.razorpay_key_secret, s.razorpay_webhook_secret)
+        adapter = RazorpayAdapter(s.razorpay_key_id, s.razorpay_key_secret, s.razorpay_webhook_secret, route=s.razorpay_route)
     else:
         raise KeyError(name)
     _adapters[name] = adapter

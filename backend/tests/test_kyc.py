@@ -136,3 +136,23 @@ def test_staff_devices_cannot_send_documents(client, monkeypatch):
     assert dev.status_code == 201
     tok = dev.json().get("token") or dev.json().get("device_token") or dev.json().get("secret")
     assert tok and send(client, tok, m).status_code == 403
+
+
+def test_customer_id_check_goes_to_a_person_too(client, monkeypatch):
+    monkeypatch.setattr(kyc, "read_document", fake_read(name="Asha Rao"))
+    cust = sign_in(client, "asha@example.com")
+    client.patch("/v1/me", json={"name": "Asha Rao"}, headers=auth(cust))
+    body = {"doc_type": "aadhaar", "image_base64": PNG, "consent": True}
+    assert client.post("/v1/me/documents", json={**body, "consent": False}, headers=auth(cust)).json()["error"]["code"] == "consent_required"
+    assert client.post("/v1/me/documents", json=body, headers=auth(cust)).status_code == 200
+    boss = sign_in(client, "boss@example.com")
+    c = client.get("/v1/admin/tap/cases", headers=auth(boss)).json()["data"][0]
+    assert c["kind"] == "document_check" and c["user_id"] and c["merchant_id"] is None and "asha@example.com" in c["shop"]
+    with SessionLocal() as db:
+        row = db.get(AgentCase, c["id"])
+        assert aadhaar() not in json.dumps(row.evidence) and "Asha" not in json.dumps(row.evidence)
+    assert client.get("/v1/me", headers=auth(cust)).json()["user"]["id_review"] is None  # nothing changes yet
+    assert client.post(f"/v1/admin/tap/cases/{c['id']}/decide", json={"decision": "approve"}, headers=auth(cust)).status_code == 403
+    assert client.post(f"/v1/admin/tap/cases/{c['id']}/decide", json={"decision": "approve"}, headers=auth(boss)).status_code == 200
+    me = client.get("/v1/me", headers=auth(cust)).json()["user"]
+    assert me["id_review"] == "reviewed" and me["id_doc"] == "aadhaar"

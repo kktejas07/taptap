@@ -154,3 +154,12 @@ Open model instead of Claude: set `TAPPAY_TAP_LLM_ENABLED=true`, `TAPPAY_TAP_LLM
 - A shop cannot take any payment until it has a UPI ID or bank account (`payout_required`), and a rejected payout pauses payments until corrected (`payout_rejected`). Turn off only for development with `TAPPAY_REQUIRE_PAYOUT=false`.
 - The charge screen leads with "Tap card or phone" (card or wallet tap). If that is unavailable (for example in India, where it needs a SoftPOS partner) or the card is declined, the app switches to UPI / QR. The Tap Tap customer-code wallet is under "More".
 - Saving bank details only records them. Money reaches a shop through the payment provider's own linked account (`provider_account_id`: Razorpay Route or Stripe Connect), which is not set up automatically yet.
+
+## Settling shops with Razorpay Route
+
+With `TAPPAY_RAZORPAY_ROUTE=true`, saving payout details creates the shop's Razorpay linked account (UPI ID or bank
+account; a PAN only for registered businesses). Each captured UPI payment is then transferred to it, minus our fee,
+and Razorpay settles it to the shop. If Razorpay refuses the account, nothing is saved. A failed transfer never
+undoes the payment; "Run audit" in the admin dashboard retries it. UPI settlement needs live keys and VPA settlements
+enabled by Razorpay (limit 1,00,000 per transfer). The transfer and refund-reversal calls are not verified against the
+real API yet: run one test-mode payment first (`backend/scripts/razorpay_smoke.py`).

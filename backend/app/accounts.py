@@ -24,6 +24,7 @@ from .config import get_settings
 from .db import get_db
 from .errors import ApiError
 from .models import ApiKey, JoinCode, LoginCode, Merchant, PhoneCode, Tenant, User, as_utc, utcnow
+from . import settlement
 from .schemas import merchant_dict
 
 router = APIRouter(prefix="/v1")
@@ -77,6 +78,7 @@ def current_user(db: Session, p: Principal) -> User:
 def user_dict(u: User) -> dict:
     return {"id": u.id, "email": u.email, "name": u.name, "has_pin": bool(u.pin_hash),
             "phone_verified": bool(u.phone_verified_at), "phone_masked": (u.phone[:3] + "•••••" + u.phone[-2:]) if u.phone_verified_at and u.phone else None,
+            "id_review": u.id_review, "id_doc": u.kyc_doc,
             "notifications": u.notifications or DEFAULT_NOTIFICATIONS}
 
 
@@ -312,6 +314,7 @@ class Bank(BaseModel):
     account_number: str | None = Field(default=None, pattern=r"^\d{6,20}$")
     code: str | None = Field(default=None, min_length=4, max_length=20, description="IFSC in India, routing number in the US")
     upi_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,30}$", description="For example name@okhdfcbank")
+    pan: str | None = Field(default=None, pattern=r"^[A-Za-z]{5}\d{4}[A-Za-z]$", description="Only for a registered business. Sent to Razorpay, never stored")
 
     @model_validator(mode="after")
     def _one_way_to_be_paid(self):
@@ -360,6 +363,29 @@ def submit_document(merchant_id: str, body: DocumentIn, request: Request, p: Pri
     return {"received": True, "message": "Thanks. Your document is waiting for a review."}
 
 
+@router.post("/me/documents")
+def my_document(body: DocumentIn, request: Request, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    """A customer's own ID check. Same rules as a shop's: the image is read in memory and thrown away."""
+    if not p.is_owner:
+        raise ApiError(403, "forbidden", "Sign in with your own account to do this")
+    rate_limit(request, "documents", 5, 3600)
+    user = current_user(db, p)
+    if not body.consent:
+        raise ApiError(422, "consent_required", "You need to agree to the document check first")
+    try:
+        data = base64.b64decode(body.image_base64, validate=True)
+    except Exception:
+        raise ApiError(422, "invalid_image", "That image could not be read") from None
+    mime = kyc.sniff(data)
+    if not mime or len(data) > kyc.MAX_BYTES:
+        raise ApiError(422, "invalid_image", "Send a JPEG or PNG photo under 6 MB")
+    read = kyc.read_document(data, mime)
+    del data
+    feats = kyc.features(body.doc_type, read, user.name, None)
+    tap.open_document_case(db, None, feats, utcnow(), user=user)
+    return {"received": True, "message": "Thanks. Your document is waiting for a review."}
+
+
 @router.patch("/merchants/{merchant_id}")
 def merchant_update(merchant_id: str, body: MerchantUpdate, p: Principal = Depends(require_secret), db: Session = Depends(get_db)):
     m = merchant_for(db, p, merchant_id)
@@ -388,6 +414,13 @@ def merchant_update(merchant_id: str, body: MerchantUpdate, p: Principal = Depen
         else:
             m.bank_upi, m.bank_last4, m.bank_code = None, body.bank.account_number[-4:], body.bank.code.strip().upper()
         m.bank_status = "submitted"
+        if settlement.route_enabled(m):
+            # Razorpay is asked first, with the full account number that we never keep. If it refuses, nothing is saved.
+            try:
+                settlement.link_merchant(m, current_user(db, p) if p.is_owner else None, body.bank, body.bank.pan)
+            except ApiError:
+                db.rollback()
+                raise
     db.commit()
     if body.bank:
         tap.on_payout_submitted(db, m)  # Tap looks at it and waits for a person; nothing changes by itself

@@ -66,6 +66,9 @@ class User(Base):
     pin_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)  # owner PIN, asked before refunds
     phone: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)  # E.164, set once verified
     phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    id_review: Mapped[str | None] = mapped_column(String(12), nullable=True)  # customer ID check: reviewed | rejected
+    kyc_doc: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    kyc_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     notifications: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -127,6 +130,7 @@ class Merchant(Base):
     name: Mapped[str] = mapped_column(String(120))
     country: Mapped[str] = mapped_column(String(2))
     provider_account_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    route_status: Mapped[str | None] = mapped_column(String(24), nullable=True)  # Razorpay Route linked account: created | activated | ...
     # Stripe Terminal location (tml_...) the phone reads cards under; create it in the Stripe dashboard
     terminal_location_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     kyc_status: Mapped[str] = mapped_column(String(20), default="pending")
@@ -168,6 +172,8 @@ class Payment(Base):
     provider: Mapped[str] = mapped_column(String(20), default="")
     provider_ref: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     client_token: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    transfer_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)  # Route transfer to the shop's linked account
+    transfer_state: Mapped[str | None] = mapped_column(String(12), nullable=True)  # done | failed
     next_action: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(80))
     reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -307,7 +313,8 @@ class AgentCase(Base):
     __tablename__ = "agent_cases"
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("case"))
     kind: Mapped[str] = mapped_column(String(20))  # payout_verify | shop_audit | document_check
-    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True)
+    merchant_id: Mapped[str | None] = mapped_column(ForeignKey("merchants.id"), index=True, nullable=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)  # customer ID checks
     status: Mapped[str] = mapped_column(String(20), default="pending_human", index=True)  # pending_human | approved | rejected | superseded
     risk: Mapped[str] = mapped_column(String(10))  # low | medium | high
     recommendation: Mapped[str] = mapped_column(String(10))  # approve | reject | escalate
