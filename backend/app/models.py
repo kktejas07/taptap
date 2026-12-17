@@ -130,6 +130,7 @@ class Merchant(Base):
     name: Mapped[str] = mapped_column(String(120))
     country: Mapped[str] = mapped_column(String(2))
     provider_account_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    route_status: Mapped[str | None] = mapped_column(String(24), nullable=True)  # Razorpay Route linked account: created | activated | ...
     # Stripe Terminal location (tml_...) the phone reads cards under; create it in the Stripe dashboard
     terminal_location_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     kyc_status: Mapped[str] = mapped_column(String(20), default="pending")
@@ -171,6 +172,8 @@ class Payment(Base):
     provider: Mapped[str] = mapped_column(String(20), default="")
     provider_ref: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     client_token: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    transfer_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)  # Route transfer to the shop's linked account
+    transfer_state: Mapped[str | None] = mapped_column(String(12), nullable=True)  # done | failed
     next_action: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(80))
     reference: Mapped[str | None] = mapped_column(String(120), nullable=True)

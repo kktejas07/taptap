@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .errors import ApiError
 from . import kyc
+from . import settlement
 from .models import AgentCase, Feedback, Merchant, Payment, User, as_utc, utcnow
 
 PAID = ("captured", "partially_refunded", "refunded")
@@ -188,6 +189,7 @@ def on_payout_submitted(db: Session, m: Merchant) -> AgentCase | None:
 
 def run_audit(db: Session) -> dict:
     """Look at every live shop once. Returns how many new cases were opened. Nothing is changed on any shop."""
+    settlement.retry_pending(db)  # also tries again any payout transfer that failed earlier
     opened = 0
     week = utcnow() - timedelta(days=7)
     for m in db.scalars(select(Merchant).where(Merchant.status.is_distinct_from("closed"))).all():

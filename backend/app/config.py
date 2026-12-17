@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""
     razorpay_webhook_secret: str = ""
+    # Razorpay Route: money is collected in our Razorpay account, then moved to each shop's linked account,
+    # which Razorpay settles to the shop's bank or UPI ID. Off until Route is enabled on the Razorpay account.
+    razorpay_route: bool = False
     phonepe_env: str = "sandbox"  # sandbox | production
     phonepe_client_id: str = ""
     phonepe_client_version: str = ""

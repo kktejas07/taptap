@@ -24,6 +24,7 @@ from .config import get_settings
 from .db import get_db
 from .errors import ApiError
 from .models import ApiKey, JoinCode, LoginCode, Merchant, PhoneCode, Tenant, User, as_utc, utcnow
+from . import settlement
 from .schemas import merchant_dict
 
 router = APIRouter(prefix="/v1")
@@ -313,6 +314,7 @@ class Bank(BaseModel):
     account_number: str | None = Field(default=None, pattern=r"^\d{6,20}$")
     code: str | None = Field(default=None, min_length=4, max_length=20, description="IFSC in India, routing number in the US")
     upi_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,30}$", description="For example name@okhdfcbank")
+    pan: str | None = Field(default=None, pattern=r"^[A-Za-z]{5}\d{4}[A-Za-z]$", description="Only for a registered business. Sent to Razorpay, never stored")
 
     @model_validator(mode="after")
     def _one_way_to_be_paid(self):
@@ -412,6 +414,13 @@ def merchant_update(merchant_id: str, body: MerchantUpdate, p: Principal = Depen
         else:
             m.bank_upi, m.bank_last4, m.bank_code = None, body.bank.account_number[-4:], body.bank.code.strip().upper()
         m.bank_status = "submitted"
+        if settlement.route_enabled(m):
+            # Razorpay is asked first, with the full account number that we never keep. If it refuses, nothing is saved.
+            try:
+                settlement.link_merchant(m, current_user(db, p) if p.is_owner else None, body.bank, body.bank.pan)
+            except ApiError:
+                db.rollback()
+                raise
     db.commit()
     if body.bank:
         tap.on_payout_submitted(db, m)  # Tap looks at it and waits for a person; nothing changes by itself

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import ledger, limits, push, states, webhooks_out
+from . import ledger, limits, push, settlement, states, webhooks_out
 from .config import get_settings
 from .errors import ApiError
 from .models import Merchant, Payment, PaymentEvent, ProviderEvent, Refund, utcnow
@@ -155,6 +155,7 @@ def apply_event(db: Session, provider: str, event: NormalizedEvent) -> str:
     _emit(db, payment, event.kind)
     db.commit()
     if target == states.CAPTURED:
+        settlement.after_capture(db, payment, get_settings().platform_fee_bps)
         push.payment_paid(db, payment)
     elif target == states.DECLINED and payment.method != "taptap":
         push.payment_declined(db, payment)

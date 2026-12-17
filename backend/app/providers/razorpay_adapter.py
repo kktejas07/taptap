@@ -46,8 +46,9 @@ class RazorpayAdapter:
     methods = frozenset({"upi_qr"})
 
     def __init__(self, key_id: str, key_secret: str, webhook_secret: str, api_base: str = API,
-                 client: httpx.Client | None = None):
+                 client: httpx.Client | None = None, route: bool = False):
         self.key_id, self.key_secret, self.webhook_secret = key_id, key_secret, webhook_secret
+        self.route = route  # Route: collect on our account, then transfer; never act "as" the linked account
         self.api_base = api_base.rstrip("/")
         self.client = client or httpx.Client(timeout=15)
 
@@ -56,9 +57,12 @@ class RazorpayAdapter:
         return self.key_id.startswith("rzp_live_")
 
     # ---- HTTP -------------------------------------------------------------------------------
-    def _request(self, method: str, path: str, merchant_account_id: str | None, payload: dict | None = None) -> dict:
+    def _request(self, method: str, path: str, merchant_account_id: str | None, payload: dict | None = None,
+                 idempotency_key: str | None = None) -> dict:
         headers = {}
-        if merchant_account_id:  # Razorpay Route / partner: act on behalf of a linked account
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        if merchant_account_id and not self.route:  # Razorpay Route / partner: act on behalf of a linked account
             headers["X-Razorpay-Account"] = merchant_account_id
         try:
             resp = self.client.request(method, f"{self.api_base}{path}", json=payload,
@@ -95,6 +99,23 @@ class RazorpayAdapter:
         action = {"type": "show_qr", "intent_url": content, "qr_data": content, "image_url": body.get("image_url")}
         return ProviderPayment(body["id"], None, action)
 
+    # ---- Route (linked accounts and transfers) -----------------------------------------------
+    # Composite create (POST /v2/accounts with the settlement destination) is verified from Razorpay's docs:
+    # type route, tnc_accepted, reference_id, legal_business_name (4-200 chars), business_type, one settlement
+    # account (bank_account works in test and live, upi needs live keys and VPA settlements enabled), legal_info
+    # optional for `individual`. NOT verified: the transfer and reverse_all shapes below (written from Razorpay's
+    # public API); run one test-mode payment before trusting them.
+    def create_linked_account(self, body: dict, idempotency_key: str) -> dict:
+        return self._request("POST", "/v2/accounts", None, body, idempotency_key)
+
+    def transfer(self, provider_ref: str, account_id: str, amount_minor: int, note: dict, idempotency_key: str) -> str:
+        pay_id = self._razorpay_payment_id(provider_ref, None)
+        body = self._request("POST", f"/v1/payments/{pay_id}/transfers", None, {"transfers": [{
+            "account": account_id, "amount": amount_minor, "currency": "INR", "notes": note, "on_hold": False}]},
+            idempotency_key)
+        items = body.get("items") or []
+        return (items[0] if items else body).get("id", "")
+
     def cancel(self, provider_ref: str, merchant_account_id: str | None) -> None:
         if provider_ref:
             self._request("POST", f"/v1/payments/qr_codes/{provider_ref}/close", merchant_account_id)
@@ -108,6 +129,7 @@ class RazorpayAdapter:
             "speed": "normal",
             "receipt": data.refund_id,  # Razorpay treats a repeated receipt as a duplicate, so retries are safe
             "notes": {"refund_id": data.refund_id, "payment_id": data.payment_id},
+            **({"reverse_all": 1} if self.route and data.merchant_account_id else {}),  # take it back from the shop's share
         })
         return ProviderRefund(body.get("id"), REFUND_STATE.get(body.get("status", "pending"), "pending"))
 
