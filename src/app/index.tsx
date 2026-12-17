@@ -15,7 +15,7 @@ export default function Charge() {
   const { ready, config, api } = useSession();
   const { t } = useI18n();
   const [amount, setAmount] = useState('');
-  const [method, setMethod] = useState<Method>('taptap');
+  const [method, setMethod] = useState<Method>('card_tap');
   // The code comes from the scan screen (?code=) unless the shop types over it.
   const { code: scanned } = useLocalSearchParams<{ code?: string }>();
   const [typed, setTyped] = useState<string | null>(null);
@@ -50,7 +50,15 @@ export default function Charge() {
     const sig = `${minor}:${method}:${payCode}`;
     if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() };
     try {
-      const p = await api.createPayment(minor, method, attempt.current.key, undefined, method === 'taptap' ? payCode : undefined);
+      let p;
+      try {
+        p = await api.createPayment(minor, method, attempt.current.key, undefined, method === 'taptap' ? payCode : undefined);
+      } catch (e) {
+        // Card tap is not available for this shop yet (for example in India): go straight to UPI / QR instead of failing.
+        if (method === 'card_tap' && config!.country === 'IN' && e instanceof ApiFailure && e.code === 'method_unavailable') {
+          p = await api.createPayment(minor, 'upi_qr', newIdempotencyKey());
+        } else throw e;
+      }
       attempt.current = null;
       setAmount(''); setTyped(null); router.setParams({ code: undefined });
       router.push({ pathname: '/pay/[id]', params: { id: p.id } });
@@ -68,13 +76,13 @@ export default function Charge() {
       <Text style={[s.amount, !amount && { color: colors.mute }]} accessibilityLabel={`Amount ${amount || '0'}`}>{amount || '0'}</Text>
       {testMode && <Text style={s.test}>Test mode: payments here are practice only. No real money moves.</Text>}
       <View style={s.row}>
-        <Chip label={t('tapTap')} on={method === 'taptap'} onPress={() => setMethod('taptap')} />
-        <Chip label="Other ways to pay" on={more || method !== 'taptap'} onPress={() => { setMore(!more); if (more) setMethod('taptap'); }} />
+        <Chip label="Tap card or phone" on={method === 'card_tap'} onPress={() => setMethod('card_tap')} />
+        {config.country === 'IN' && <Chip label={t('upiQr')} on={method === 'upi_qr'} onPress={() => setMethod('upi_qr')} />}
+        <Chip label="More" on={more || method === 'taptap'} onPress={() => { setMore(!more); if (more && method === 'taptap') setMethod('card_tap'); }} />
       </View>
-      {(more || method !== 'taptap') && (
+      {(more || method === 'taptap') && (
         <View style={s.row}>
-          {config.country === 'IN' && <Chip label={t('upiQr')} on={method === 'upi_qr'} onPress={() => setMethod('upi_qr')} />}
-          <Chip label={t('cardTap')} on={method === 'card_tap'} onPress={() => setMethod('card_tap')} />
+          <Chip label={`${t('tapTap')} code`} on={method === 'taptap'} onPress={() => setMethod('taptap')} />
         </View>
       )}
       {method === 'taptap' && (

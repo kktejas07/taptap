@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
-import { ApiFailure, type Payment } from '../../lib/api';
+import { ApiFailure, newIdempotencyKey, type Payment } from '../../lib/api';
 import { WavesIcon } from '../../lib/Art';
 import { LogoMark } from '../../lib/Logo';
 import { formatMinor } from '../../lib/money';
@@ -56,6 +56,16 @@ export default function PaymentScreen() {
     try { setP(await api!.cancelPayment(id)); } catch (e) { setNote(e instanceof ApiFailure ? e.message : 'Could not cancel'); }
   }
   const home = () => router.replace('/');
+  const [switching, setSwitching] = useState(false);
+  // After a failed card tap, the same bill can be paid by UPI / QR in India.
+  async function tryUpi() {
+    if (!p) return;
+    setSwitching(true);
+    try {
+      const np = await api!.createPayment(p.amount_minor, 'upi_qr', newIdempotencyKey());
+      router.replace({ pathname: '/pay/[id]', params: { id: np.id } });
+    } catch (e: any) { setNote(e?.message ?? 'Could not start UPI'); } finally { setSwitching(false); }
+  }
 
   if (!p) {
     return <SafeAreaView style={[s.wrap, { backgroundColor: colors.bg, justifyContent: 'center' }]}>
@@ -118,7 +128,8 @@ export default function PaymentScreen() {
             ? `${p.failure_reason ? p.failure_reason + '. ' : ''}The customer's bank said no. This often means a wrong PIN, a daily limit or not enough balance. No money has moved.`
             : 'No money has moved. If the customer pays this bill later, it will be flagged for a check.'}</Text>
         </View>
-        <Button title={declined ? 'Try again' : 'New charge'} onPress={home} />
+        {declined && p.method === 'card_tap' && p.currency === 'INR' && <Button title="Pay by UPI / QR instead" onPress={tryUpi} busy={switching} />}
+        <Button title={declined ? 'Try again' : 'New charge'} kind={declined && p.method === 'card_tap' && p.currency === 'INR' ? 'ghost' : undefined} onPress={home} />
       </SafeAreaView>
     );
   }

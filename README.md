@@ -152,5 +152,5 @@ Open model instead of Claude: set `TAPPAY_TAP_LLM_ENABLED=true`, `TAPPAY_TAP_LLM
 
 - `TAPPAY_PROVIDER_MODE=mock` (the default) makes every payment practice only: a customer approving in the wallet just flips a status, and **no real money moves**. `/health` reports `test_mode`, and the app shows a "Test mode" note while it is on. Live payments need `TAPPAY_PROVIDER_MODE=live` plus provider keys.
 - A shop cannot take any payment until it has a UPI ID or bank account (`payout_required`), and a rejected payout pauses payments until corrected (`payout_rejected`). Turn off only for development with `TAPPAY_REQUIRE_PAYOUT=false`.
-- The charge screen leads with Tap Tap; UPI QR and card tap sit under "Other ways to pay".
+- The charge screen leads with "Tap card or phone" (card or wallet tap). If that is unavailable (for example in India, where it needs a SoftPOS partner) or the card is declined, the app switches to UPI / QR. The Tap Tap customer-code wallet is under "More".
 - Saving bank details only records them. Money reaches a shop through the payment provider's own linked account (`provider_account_id`: Razorpay Route or Stripe Connect), which is not set up automatically yet.
