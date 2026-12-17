@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from . import accounts, admin, email_templates, invoices, ledger, limits, mailer, push, service, summary, wallet, webhooks_out
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
-from .db import SessionLocal, engine, ensure_columns, get_db
+from .db import SessionLocal, engine, ensure_columns, get_db, relax_not_null
 from .errors import ApiError
 from sqlalchemy import func
 
@@ -60,6 +60,7 @@ async def lifespan(_: FastAPI):
         raise RuntimeError("Set TAPPAY_ADMIN_TOKEN to a long random value before running against a real database")
     Base.metadata.create_all(engine)  # creates missing tables
     ensure_columns(engine, Base.metadata)  # adds new nullable columns to existing tables
+    relax_not_null(engine, Base.metadata)  # columns that may now be empty
     task = asyncio.create_task(_webhook_worker()) if get_settings().run_webhook_worker else None
     yield
     if task:

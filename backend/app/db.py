@@ -45,6 +45,26 @@ def ensure_columns(engine, metadata) -> list[str]:
     return added
 
 
+def relax_not_null(engine, metadata) -> list[str]:
+    """PostgreSQL only: a column the models now allow to be empty is made nullable in an older database too."""
+    from sqlalchemy import inspect, text
+
+    if engine.dialect.name != "postgresql":
+        return []
+    done = []
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            live = {c["name"]: c for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.nullable and col.name in live and not live[col.name]["nullable"] and not col.primary_key:
+                    conn.execute(text(f'ALTER TABLE "{table.name}" ALTER COLUMN "{col.name}" DROP NOT NULL'))
+                    done.append(f"{table.name}.{col.name}")
+    return done
+
+
 engine = make_engine(get_settings().database_url)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 

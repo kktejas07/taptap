@@ -77,6 +77,7 @@ def current_user(db: Session, p: Principal) -> User:
 def user_dict(u: User) -> dict:
     return {"id": u.id, "email": u.email, "name": u.name, "has_pin": bool(u.pin_hash),
             "phone_verified": bool(u.phone_verified_at), "phone_masked": (u.phone[:3] + "•••••" + u.phone[-2:]) if u.phone_verified_at and u.phone else None,
+            "id_review": u.id_review, "id_doc": u.kyc_doc,
             "notifications": u.notifications or DEFAULT_NOTIFICATIONS}
 
 
@@ -357,6 +358,29 @@ def submit_document(merchant_id: str, body: DocumentIn, request: Request, p: Pri
     owner = current_user(db, p) if p.is_owner else None
     feats = kyc.features(body.doc_type, read, owner.name if owner else None, m.name)
     tap.open_document_case(db, m, feats, utcnow())
+    return {"received": True, "message": "Thanks. Your document is waiting for a review."}
+
+
+@router.post("/me/documents")
+def my_document(body: DocumentIn, request: Request, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    """A customer's own ID check. Same rules as a shop's: the image is read in memory and thrown away."""
+    if not p.is_owner:
+        raise ApiError(403, "forbidden", "Sign in with your own account to do this")
+    rate_limit(request, "documents", 5, 3600)
+    user = current_user(db, p)
+    if not body.consent:
+        raise ApiError(422, "consent_required", "You need to agree to the document check first")
+    try:
+        data = base64.b64decode(body.image_base64, validate=True)
+    except Exception:
+        raise ApiError(422, "invalid_image", "That image could not be read") from None
+    mime = kyc.sniff(data)
+    if not mime or len(data) > kyc.MAX_BYTES:
+        raise ApiError(422, "invalid_image", "Send a JPEG or PNG photo under 6 MB")
+    read = kyc.read_document(data, mime)
+    del data
+    feats = kyc.features(body.doc_type, read, user.name, None)
+    tap.open_document_case(db, None, feats, utcnow(), user=user)
     return {"received": True, "message": "Thanks. Your document is waiting for a review."}
 
 

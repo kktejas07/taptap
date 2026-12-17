@@ -157,14 +157,16 @@ def _open_case(db: Session, m: Merchant, kind: str, extra: dict | None = None) -
     return case
 
 
-def open_document_case(db: Session, m: Merchant, feats: dict, consented_at: datetime) -> AgentCase:
-    """A new document replaces any earlier unreviewed one. Only checked results are stored, never the image."""
-    for old in db.scalars(select(AgentCase).where(AgentCase.merchant_id == m.id, AgentCase.kind == "document_check", AgentCase.status == "pending_human")):
+def open_document_case(db: Session, m: Merchant | None, feats: dict, consented_at: datetime, user: User | None = None) -> AgentCase:
+    """A new document replaces any earlier unreviewed one. Only checked results are stored, never the image.
+    The subject is a shop (`m`) or, for a customer's own ID check, a user."""
+    who = AgentCase.merchant_id == m.id if m else AgentCase.user_id == user.id
+    for old in db.scalars(select(AgentCase).where(who, AgentCase.kind == "document_check", AgentCase.status == "pending_human")):
         old.status = "superseded"
         old.history = (old.history or []) + [{"at": utcnow().isoformat(), "who": "tap", "what": "Withdrawn: a newer document was sent"}]
     a = kyc.rules(feats)
     rec = RECOMMEND[a["risk"]]
-    case = AgentCase(kind="document_check", merchant_id=m.id, risk=a["risk"], recommendation=rec, decider="rules",
+    case = AgentCase(kind="document_check", merchant_id=m.id if m else None, user_id=None if m else user.id, risk=a["risk"], recommendation=rec, decider="rules",
                      reasons=a["reasons"], evidence=feats,
                      history=[{"at": consented_at.isoformat(), "who": "owner", "what": "Agreed to the document check"},
                               {"at": utcnow().isoformat(), "who": "tap", "what": f"Opened with recommendation: {rec}"}])
@@ -203,16 +205,37 @@ def run_audit(db: Session) -> dict:
 
 
 def case_dict(c: AgentCase, shop_name: str | None = None) -> dict:
-    return {"id": c.id, "kind": c.kind, "merchant_id": c.merchant_id, "shop": shop_name, "status": c.status, "risk": c.risk,
+    return {"id": c.id, "kind": c.kind, "merchant_id": c.merchant_id, "user_id": c.user_id, "shop": shop_name, "status": c.status, "risk": c.risk,
             "recommendation": c.recommendation, "decider": c.decider, "reasons": c.reasons or [],
             "features": (c.evidence or {}).get("features", {}), "history": c.history or [], "note": c.note,
             "decided_by": c.decided_by, "created_at": c.created_at.isoformat()}
+
+
+def _decide_customer(db: Session, case: AgentCase, admin: User, decision: str, note: str | None) -> AgentCase:
+    """A person's decision on a customer's ID check. Nothing else about the customer changes."""
+    u = db.get(User, case.user_id)
+    if not u or u.deleted_at:
+        raise ApiError(404, "not_found", "Customer not found")
+    if u.id == admin.id or u.tenant_id == admin.tenant_id:
+        raise ApiError(403, "conflict_of_interest", "You cannot decide a case about your own account")
+    note = (note or "").strip()
+    if (decision == "approve") != (case.recommendation == "approve") and len(note) < 3:
+        raise ApiError(422, "note_required", "Add a short reason when you go against Tap's recommendation")
+    u.id_review = "reviewed" if decision == "approve" else "rejected"
+    u.kyc_doc, u.kyc_last4 = (case.evidence or {}).get("doc_type"), (case.evidence or {}).get("number_last4")
+    case.status = "approved" if decision == "approve" else "rejected"
+    case.decided_by, case.decided_at, case.note = admin.email, utcnow(), note or None
+    case.history = (case.history or []) + [{"at": utcnow().isoformat(), "who": admin.email, "what": f"{case.status}" + (f": {note}" if note else "")}]
+    db.commit()
+    return case
 
 
 def decide(db: Session, case: AgentCase, admin: User, decision: str, note: str | None) -> AgentCase:
     """A person's decision. This is the only place a case changes a shop."""
     if case.status != "pending_human":
         raise ApiError(409, "already_decided", "This case has already been decided")
+    if case.user_id:
+        return _decide_customer(db, case, admin, decision, note)
     m = db.get(Merchant, case.merchant_id)
     if not m or m.status == "closed":
         raise ApiError(404, "not_found", "Shop not found")

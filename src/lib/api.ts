@@ -21,7 +21,7 @@ export type Merchant = {
   tax_id: string | null; bank: { holder: string; last4: string | null; code: string | null; upi_id: string | null; status: string } | null;
   staff_charge_limit_minor: number | null; gst_rate_bps: number | null; status: string; id_review?: string | null; id_doc?: string | null;
 };
-export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean; phone_verified?: boolean; phone_masked?: string | null };
+export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean; phone_verified?: boolean; phone_masked?: string | null; id_review?: string | null; id_doc?: string | null };
 export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null };
 export type Device = { id: string; label: string; added_at: string };
 export type Daily = { currency: string; data: { date: string; payments_captured: number; gross_minor: number; refunded_minor: number; net_minor: number }[] };
@@ -144,7 +144,7 @@ export class TapPayApi {
   startPhone = (phone: string) => this.send<{ sent: boolean; dev_code?: string }>('POST', '/v1/me/phone/start', { phone });
   verifyPhone = (code: string) => this.send<{ phone_verified: boolean; phone_masked: string }>('POST', '/v1/me/phone/verify', { code });
   sendDocument = (doc_type: 'aadhaar' | 'pan' | 'passport', image_base64: string) =>
-    this.send<{ received: boolean; message: string }>('POST', `/v1/merchants/${this.cfg.merchantId}/documents`, { doc_type, image_base64, consent: true });
+    this.send<{ received: boolean; message: string }>('POST', this.cfg.role === 'customer' || !this.cfg.merchantId ? '/v1/me/documents' : `/v1/merchants/${this.cfg.merchantId}/documents`, { doc_type, image_base64, consent: true });
   limits = (country: string) => this.call<{ currency: string; no_pin_limit_minor: number | null }>(`/v1/limits?country=${country}`);
 }
 
