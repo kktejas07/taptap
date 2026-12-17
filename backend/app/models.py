@@ -67,6 +67,7 @@ class User(Base):
     phone: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)  # E.164, set once verified
     phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     id_review: Mapped[str | None] = mapped_column(String(12), nullable=True)  # customer ID check: reviewed | rejected
+    face_review: Mapped[str | None] = mapped_column(String(12), nullable=True)  # face check: reviewed | rejected
     kyc_doc: Mapped[str | None] = mapped_column(String(12), nullable=True)
     kyc_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     notifications: Mapped[dict | None] = mapped_column(JSON, nullable=True)

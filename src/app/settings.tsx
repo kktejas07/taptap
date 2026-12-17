@@ -39,6 +39,7 @@ export default function Settings() {
         <View style={form.card}>
           <RowLink title={t('profile')} sub={config.email} onPress={() => router.push('/profile')} />
           <RowLink title={t('bank')} sub={bank ? `${bank.upi_id ? `UPI ${bank.upi_id}` : `Account ending ${bank.last4}`} · ${bank.status === 'verified' ? 'Verified' : bank.status === 'rejected' ? 'Needs correction. Please update it' : 'Waiting for check'}` : 'Not added yet'} onPress={() => router.push('/onboarding/bank')} />
+          {isOwner && <RowLink title="Face check" sub={me?.user?.face_review === 'reviewed' ? 'Checked' : me?.user?.face_review === 'rejected' ? 'Needs another go' : 'Turn your head for the camera'} onPress={() => router.push('/onboarding/face')} />}
           {isOwner && <RowLink title="ID check" sub={me?.merchant?.id_review === 'reviewed' ? 'Checked' : me?.merchant?.id_review === 'rejected' ? 'Needs another photo' : 'Add a photo of your ID'} onPress={() => router.push('/onboarding/documents')} />}
           <RowLink title={t('staffPhones')} sub="Add or remove phones" onPress={() => router.push('/staff')} />
           <RowLink title={t('security')} sub="Owner PIN, staff limit, app lock" onPress={() => router.push('/security')} />

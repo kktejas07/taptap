@@ -156,3 +156,97 @@ def test_customer_id_check_goes_to_a_person_too(client, monkeypatch):
     assert client.post(f"/v1/admin/tap/cases/{c['id']}/decide", json={"decision": "approve"}, headers=auth(boss)).status_code == 200
     me = client.get("/v1/me", headers=auth(cust)).json()["user"]
     assert me["id_review"] == "reviewed" and me["id_doc"] == "aadhaar"
+
+
+FRAME = base64.b64encode(b"\xff\xd8\xff" + b"\x00" * 200).decode()
+
+
+def fake_measure(turns=(0.0, -0.3, 0.3, 0.0), faces=1, match=0.6, reference=True):
+    def run(frames, ref, client=None):
+        assert len(frames) >= 4
+        return {"frames": [{"faces": faces, "turn": t, "quality": 0.5, "match": match} for t in turns],
+                "reference": {"faces": 1, "usable": True} if reference else None,
+                "match": {"best": match, "median": match} if reference else None}
+    return run
+
+
+@pytest.fixture()
+def face_on(monkeypatch):
+    monkeypatch.setattr(get_settings(), "face_url", "http://vx.local")
+
+
+def post_face(client, t, **over):
+    body = {"frames": [FRAME] * 4, "reference_base64": FRAME, "consent": True, **over}
+    return client.post("/v1/me/face", json=body, headers=auth(t))
+
+
+def test_face_check_needs_setup_and_consent(client, face_on, monkeypatch):
+    cust = sign_in(client, "face@example.com")
+    assert post_face(client, cust, consent=False).json()["error"]["code"] == "consent_required"
+    assert post_face(client, cust, frames=[FRAME] * 2).status_code == 422
+    assert post_face(client, cust, frames=["not base64!!"] * 4).json()["error"]["code"] == "invalid_image"
+    monkeypatch.setattr(get_settings(), "face_url", "")
+    assert post_face(client, cust).json()["error"]["code"] == "face_check_unavailable"
+
+
+def test_face_check_turn_and_match_decide_the_recommendation(client, face_on, monkeypatch):
+    from app import facecheck
+    cust = sign_in(client, "face@example.com")
+    cases = [
+        (fake_measure(), "low"),
+        (fake_measure(turns=(0.0, 0.01, -0.02, 0.0)), "high"),       # still photo: the head never turned
+        (fake_measure(match=0.1), "high"),                              # a different person from the ID
+        (fake_measure(faces=2), "high"),
+        (fake_measure(reference=False), "medium"),                      # nothing to compare with
+    ]
+    for fake, risk in cases:
+        monkeypatch.setattr(facecheck, "measure", fake)
+        assert post_face(client, cust).status_code == 200
+        accounts._hits.clear()
+        with SessionLocal() as db:
+            from sqlalchemy import select
+            c = db.scalars(select(AgentCase).where(AgentCase.kind == "face_check").order_by(AgentCase.created_at.desc())).first()
+            assert c.risk == risk, (risk, c.reasons)
+            assert c.merchant_id is None and "embedding" not in json.dumps(c.evidence) and FRAME not in json.dumps(c.evidence)
+    with SessionLocal() as db:
+        from sqlalchemy import func, select
+        assert db.scalar(select(func.count()).select_from(AgentCase).where(AgentCase.status == "pending_human")) == 1  # earlier ones withdrawn
+
+
+def test_face_check_decided_by_a_person(client, face_on, monkeypatch):
+    from app import facecheck
+    monkeypatch.setattr(facecheck, "measure", fake_measure())
+    cust = sign_in(client, "face@example.com")
+    assert post_face(client, cust).status_code == 200
+    boss = sign_in(client, "boss@example.com")
+    c = client.get("/v1/admin/tap/cases", headers=auth(boss)).json()["data"][0]
+    assert c["kind"] == "face_check" and "face@example.com" in c["shop"]
+    assert client.get("/v1/me", headers=auth(cust)).json()["user"]["face_review"] is None
+    assert client.post(f"/v1/admin/tap/cases/{c['id']}/decide", json={"decision": "approve"}, headers=auth(cust)).status_code == 403
+    assert client.post(f"/v1/admin/tap/cases/{c['id']}/decide", json={"decision": "approve"}, headers=auth(boss)).status_code == 200
+    me = client.get("/v1/me", headers=auth(cust)).json()["user"]
+    assert me["face_review"] == "reviewed" and me["id_review"] is None  # the ID check is a separate step
+
+
+def test_face_measure_talks_to_visionaryx_and_keeps_only_numbers():
+    import httpx
+    from app import facecheck
+    seen = {}
+
+    def handler(request):
+        seen["key"], seen["path"], seen["body"] = request.headers["x-api-key"], request.url.path, json.loads(request.content)
+        return httpx.Response(200, json=fake_measure()(["x"] * 4, "r"))
+    s = get_settings()
+    s.face_url, s.face_key = "http://vx.local", "vx_secret"
+    try:
+        out = facecheck.measure([FRAME] * 4, FRAME, client=httpx.Client(transport=httpx.MockTransport(handler)))
+        assert seen["path"] == "/api/v1/ext/verify/face" and seen["key"] == "vx_secret" and len(seen["body"]["frames"]) == 4
+        f = facecheck.features(out)
+        assert f["usable"] == 4 and f["turn_min"] == -0.3 and f["match_best"] == 0.6
+        assert facecheck.rules(f)["risk"] == "low"
+        down = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+        with pytest.raises(Exception) as e:
+            facecheck.measure([FRAME] * 4, None, client=down)
+        assert "face_check_failed" in str(getattr(e.value, "code", e.value)) or e.value.status_code == 502
+    finally:
+        s.face_url, s.face_key = "", ""

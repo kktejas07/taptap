@@ -137,6 +137,8 @@ Tap is an agent inside the admin dashboard. It audits new payout details and sho
 - Rejecting a payout marks it "needs correction". Rejecting a shop audit pauses the shop.
 - Approving a payout is an internal review, not proof of account ownership. Add a bank penny-drop (for example Razorpay) for that.
 
+Face check (`POST /v1/me/face`, app screen "Face check"): the person turns their head left and right while the app takes 7 frames. A VisionaryX server you host (`TAPPAY_FACE_URL`, `TAPPAY_FACE_KEY`; needs VisionaryX PR "verify/face") measures them and keeps nothing. Tap Tap stores only numbers (frames with one face, head-turn range, match to the ID photo) in a `face_check` case for an admin. The ID photo is held in app memory only, to compare against. A head turn stops a photo held up to the camera; it does not stop a replayed video or a deepfake, which is why a person decides.
+
 Document check (`POST /v1/merchants/{id}/documents`, app screen "ID check"): a person photographs a PAN, Aadhaar or passport. A vision model **you host** (`TAPPAY_DOC_CHECK_ENABLED=true`, `TAPPAY_DOC_LLM_URL` for an OpenAI-compatible server such as vLLM or Ollama running for example Qwen2.5-VL, `TAPPAY_DOC_MODEL`) reads it. Local code then checks the number format and checksum (Aadhaar Verhoeff, PAN pattern) and compares the name, and Tap opens a case for an admin.
 - The photo lives in memory for one request. It is not written to disk, the database or logs, and it is never sent anywhere except your own model server.
 - Kept: document type, the last 4 characters of the number, and the check results. Not kept: the image, the full number, the name read from it.
