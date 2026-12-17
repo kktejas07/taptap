@@ -89,7 +89,8 @@ async def api_error_handler(_: Request, exc: ApiError):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "provider_mode": get_settings().provider_mode}
+    mode = get_settings().provider_mode
+    return {"ok": True, "provider_mode": mode, "test_mode": mode == "mock"}
 
 
 # ---- Admin bootstrap ---------------------------------------------------------------------------
@@ -208,6 +209,11 @@ def create_payment(body: PaymentCreate, background: BackgroundTasks, request: Re
         raise ApiError(403, "shop_closed", "This shop's account is closed")
     if merchant.status == "suspended":
         raise ApiError(403, "shop_suspended", "This account is paused. Contact Tap Tap support")
+    if get_settings().require_payout:
+        if not (merchant.bank_upi or merchant.bank_last4):
+            raise ApiError(403, "payout_required", "Add where your money should go (UPI ID or bank account) before taking payments")
+        if merchant.bank_status == "rejected":
+            raise ApiError(403, "payout_rejected", "Your payout details need to be corrected before you can take payments")
     limit = merchant.staff_charge_limit_minor
     if p.is_device and limit and body.amount_minor > limit:
         raise ApiError(403, "over_staff_limit", "This amount is above the limit the owner set for staff phones")
