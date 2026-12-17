@@ -103,6 +103,9 @@ export class TapPayApi {
   walletRequests = () => this.call<{ data: WalletRequest[] }>('/v1/wallet/requests').then((r) => r.data);
   walletHistory = () => this.call<{ data: WalletRequest[] }>('/v1/wallet/history').then((r) => r.data);
   walletDecide = (id: string, what: 'approve' | 'decline') => this.send<WalletRequest>('POST', `/v1/wallet/requests/${id}/${what}`);
+  walletMethods = () => this.call<{ data: SavedMethod[] }>('/v1/wallet/methods').then((r) => r.data);
+  addMethod = (m: { kind: 'card' | 'upi'; label?: string; last4?: string; upi_id?: string }) => this.send<SavedMethod>('POST', '/v1/wallet/methods', m);
+  removeMethod = (id: string) => this.send<{ ok: boolean }>('DELETE', `/v1/wallet/methods/${id}`);
   daily = (days = 7) => this.call<Daily>(`/v1/merchants/${this.cfg.merchantId}/daily?days=${days}`);
   receipt = (id: string) => this.call<Receipt>(`/v1/payments/${id}/receipt`);
   emailReceipt = (id: string, to: string) =>
@@ -161,7 +164,8 @@ export type Receipt = {
   refunded_minor: number; paid_at: string;
 };
 export type Referral = { code: string; currency: string; bonus_minor: number | null; joined: number; qualified: number; owed_minor: number };
-export type WalletRequest = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };
+export type SavedMethod = { id: string; kind: 'card' | 'upi'; label: string; last4: string | null; upi_id: string | null };
+export type WalletRequest = { has_method?: boolean; payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };
 
 export type AdminOverview = { shops: number; suspended: number; needs_review: number; avg_rating: number | null;
   days: { date: string; currency: string; payments: number; gross_minor: number }[] };

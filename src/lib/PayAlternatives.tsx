@@ -1,45 +1,41 @@
 import { useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { ApiFailure, newIdempotencyKey } from './api';
 import { useSession } from './session';
-import { Button, colors } from './ui';
+import { Button } from './ui';
 
 /**
- * Other ways to take the same bill when a card tap is not possible or did not work:
- * the customer's Tap Tap wallet first, then UPI / QR (India only, and only once `showQr` is true).
+ * What to offer when the current way of paying did not work, in order: card tap, then UPI / QR (India only).
+ * `from` is what was tried already. `cancelId` is the bill still waiting on the customer: it is cancelled
+ * first, so the same bill can never be paid twice.
  */
-export function PayAlternatives({ amountMinor, showQr, onCreated }: {
-  amountMinor: number; showQr: boolean; onCreated: (paymentId: string) => void;
+export function PayAlternatives({ amountMinor, from, showQr, cancelId, onCreated }: {
+  amountMinor: number; from: 'taptap' | 'card_tap'; showQr: boolean; cancelId?: string; onCreated: (paymentId: string) => void;
 }) {
   const { api, config } = useSession();
-  const [wallet, setWallet] = useState(false);
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState<'' | 'wallet' | 'upi'>('');
+  const [busy, setBusy] = useState<'' | 'card_tap' | 'upi_qr'>('');
+  const [cardOff, setCardOff] = useState(false);
   const [error, setError] = useState('');
 
-  async function start(method: 'taptap' | 'upi_qr') {
+  async function start(method: 'card_tap' | 'upi_qr') {
     if (!api) return;
-    setBusy(method === 'taptap' ? 'wallet' : 'upi'); setError('');
+    setBusy(method); setError('');
     try {
-      const p = await api.createPayment(amountMinor, method, newIdempotencyKey(), undefined, method === 'taptap' ? code : undefined);
+      if (cancelId) await api.cancelPayment(cancelId);
+      const p = await api.createPayment(amountMinor, method, newIdempotencyKey());
       onCreated(p.id);
-    } catch (e) { setError(e instanceof ApiFailure ? e.message : 'Something went wrong'); } finally { setBusy(''); }
+    } catch (e) {
+      if (method === 'card_tap' && e instanceof ApiFailure && e.code === 'method_unavailable') setCardOff(true);
+      else setError(e instanceof ApiFailure ? e.message : 'Something went wrong');
+    } finally { setBusy(''); }
   }
 
+  const upi = config?.country === 'IN' && (showQr || cardOff);
   return (
     <View style={s.wrap}>
-      {wallet ? (
-        <View style={s.box}>
-          <Text style={s.hint}>Ask the customer for the 6-digit code in their Tap Tap wallet.</Text>
-          <TextInput accessibilityLabel="Customer's Tap Tap code" value={code} onChangeText={(v) => setCode(v.replace(/\D/g, '').slice(0, 6))}
-            keyboardType="number-pad" placeholder="6-digit code" placeholderTextColor="#8A93A8" style={s.input} />
-          <Button title="Pay with Tap Tap wallet" onPress={() => start('taptap')} busy={busy === 'wallet'} disabled={code.length !== 6}
-            style={{ backgroundColor: '#fff' }} textColor={colors.ink} />
-        </View>
-      ) : (
-        <Button title="Customer has a Tap Tap wallet" kind="ghost" onDark onPress={() => setWallet(true)} />
-      )}
-      {showQr && config?.country === 'IN' && <Button title="Pay by UPI / QR instead" kind="ghost" onDark onPress={() => start('upi_qr')} busy={busy === 'upi'} />}
+      {from === 'taptap' && !cardOff && <Button title="Tap card or phone instead" kind="ghost" onDark onPress={() => start('card_tap')} busy={busy === 'card_tap'} />}
+      {cardOff && <Text style={s.err}>Card tap is not set up on this phone yet. Use UPI / QR.</Text>}
+      {upi && <Button title="Pay by UPI / QR instead" kind="ghost" onDark onPress={() => start('upi_qr')} busy={busy === 'upi_qr'} />}
       {!!error && <Text style={s.err}>{error}</Text>}
     </View>
   );
@@ -47,8 +43,5 @@ export function PayAlternatives({ amountMinor, showQr, onCreated }: {
 
 const s = StyleSheet.create({
   wrap: { gap: 10 },
-  box: { gap: 10, backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 20, padding: 14 },
-  hint: { color: '#fff', textAlign: 'center', fontSize: 14 },
-  input: { backgroundColor: '#fff', borderRadius: 14, height: 50, paddingHorizontal: 16, fontSize: 18, color: colors.ink, textAlign: 'center', letterSpacing: 4 },
   err: { color: '#FFD479', textAlign: 'center', fontWeight: '700' },
 });

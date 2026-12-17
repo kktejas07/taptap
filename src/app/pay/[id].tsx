@@ -142,6 +142,7 @@ export default function PaymentScreen() {
             ? `${p.failure_reason ? p.failure_reason + '. ' : ''}The customer's bank said no. This often means a wrong PIN, a daily limit or not enough balance. No money has moved.`
             : 'No money has moved. If the customer pays this bill later, it will be flagged for a check.'}</Text>
         </View>
+        {declined && p.method === 'taptap' && <PayAlternatives amountMinor={p.amount_minor} from="taptap" showQr onCreated={(nid) => router.replace({ pathname: '/pay/[id]', params: { id: nid } })} />}
         {declined && p.method === 'card_tap' && p.currency === 'INR' && <Button title="Pay by UPI / QR instead" onPress={tryUpi} busy={switching} />}
         <Button title={declined ? 'Try again' : 'New charge'} kind={declined && p.method === 'card_tap' && p.currency === 'INR' ? 'ghost' : undefined} onPress={home} />
       </SafeAreaView>
@@ -174,7 +175,7 @@ export default function PaymentScreen() {
         <View style={s.center}>
           <LogoMark size={110} onDark />
           <Text style={s.tapTitle}>Waiting for the customer to approve</Text>
-          <Text style={s.light}>They see this amount on their own phone and tap Approve. {offline ? 'No internet. Checking again…' : ''}</Text>
+          <Text style={s.light}>They see this amount on their own phone and tap Approve. If they have no saved card or UPI ID, the app asks them to add one first. {offline ? 'No internet. Checking again…' : ''}</Text>
         </View>
       )}
 
@@ -195,8 +196,9 @@ export default function PaymentScreen() {
       )}
 
       <View style={{ gap: 10 }}>
-        {action?.type === 'collect_tap' && (
-          <PayAlternatives amountMinor={p.amount_minor} showQr={!!note || (p.provider !== 'mock' && !tap.available)}
+        {(action?.type === 'collect_tap' || action?.type === 'await_customer') && (
+          <PayAlternatives amountMinor={p.amount_minor} from={action.type === 'collect_tap' ? 'card_tap' : 'taptap'} cancelId={p.id}
+            showQr={action.type === 'collect_tap' ? (!!note || (p.provider !== 'mock' && !tap.available)) : false}
             onCreated={(nid) => router.replace({ pathname: '/pay/[id]', params: { id: nid } })} />
         )}
         {!!note && <Text style={[s.light, { fontWeight: '700' }]}>{note}</Text>}

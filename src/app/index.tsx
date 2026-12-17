@@ -1,8 +1,7 @@
 import { Redirect, router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ApiFailure, newIdempotencyKey } from '../lib/api';
 import { formatMinor, toMinor } from '../lib/money';
 import { useI18n } from '../lib/i18n';
 import { useSession } from '../lib/session';
@@ -13,13 +12,7 @@ export default function Charge() {
   const { ready, config, api } = useSession();
   const { t } = useI18n();
   const [amount, setAmount] = useState('');
-  // Every charge starts as a card or phone tap. The wallet and UPI / QR are offered on the tap screen.
-  const method = 'card_tap' as const;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [offline, setOffline] = useState(false);
   const [testMode, setTestMode] = useState(false);
-  const [needsPayout, setNeedsPayout] = useState(false);
   const baseUrl = config?.baseUrl;
   useEffect(() => {
     if (!baseUrl) return;
@@ -27,8 +20,6 @@ export default function Charge() {
     fetch(baseUrl.replace(/\/+$/, '') + '/health').then((r) => r.json()).then((h) => { if (live) setTestMode(!!h.test_mode); }).catch(() => {});
     return () => { live = false; };
   }, [baseUrl]);
-  // Same key for the same (amount, method) attempt, so a retry after a timeout cannot double-charge.
-  const attempt = useRef<{ sig: string; key: string } | null>(null);
 
   if (!ready) return null;
   if (!config || !api) return <Redirect href="/welcome" />;
@@ -37,33 +28,11 @@ export default function Charge() {
 
   const minor = toMinor(amount, config.currency);
 
-  async function charge() {
-    if (!minor || !api) return;
-    setBusy(true); setError(''); setOffline(false); setNeedsPayout(false);
-    const sig = `${minor}:${method}`;
-    if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() };
-    try {
-      let p;
-      try {
-        p = await api.createPayment(minor, method, attempt.current.key);
-      } catch (e) {
-        // Card tap is not available for this shop yet: open the tap screen anyway, with the wallet and UPI / QR as the other ways.
-        if (method === 'card_tap' && e instanceof ApiFailure && e.code === 'method_unavailable') {
-          attempt.current = null;
-          router.push({ pathname: '/tap', params: { amount: String(minor) } });
-          setAmount('');
-          return;
-        }
-        throw e;
-      }
-      attempt.current = null;
-      setAmount('');
-      router.push({ pathname: '/pay/[id]', params: { id: p.id } });
-    } catch (e) {
-      setOffline(e instanceof ApiFailure && e.code === 'network');
-      setNeedsPayout(e instanceof ApiFailure && (e.code === 'payout_required' || e.code === 'payout_rejected'));
-      setError(e instanceof ApiFailure ? e.message : 'Something went wrong');
-    } finally { setBusy(false); }
+  // The amount is entered here; the way to pay is chosen on the next screen (wallet, then card tap, then UPI / QR).
+  function charge() {
+    if (!minor) return;
+    router.push({ pathname: '/collect', params: { amount: String(minor) } });
+    setAmount('');
   }
 
   return (
@@ -80,11 +49,7 @@ export default function Charge() {
           </Pressable>
         ))}
       </View>
-      {offline
-        ? <View style={s.offline}><Text style={s.offTitle}>{t('noInternet')}</Text><Text style={s.offText}>{t('noInternetHelp')}</Text></View>
-        : !!error && <Text style={s.err}>{error}</Text>}
-      {needsPayout && <Button title="Add payout details" kind="ghost" onPress={() => router.push('/onboarding/bank')} />}
-      <Button title={minor ? `${t('charge')} ${formatMinor(minor, config.currency)}` : t('enterAmount')} onPress={charge} busy={busy} disabled={!minor} />
+      <Button title={minor ? `${t('charge')} ${formatMinor(minor, config.currency)}` : t('enterAmount')} onPress={charge} disabled={!minor} />
       <View style={s.links}>
         <Button title={t('today')} kind="ghost" onPress={() => router.push('/today')} style={{ flex: 1 }} />
         <Button title={t('payments')} kind="ghost" onPress={() => router.push('/history')} style={{ flex: 1 }} />

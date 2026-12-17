@@ -1,13 +1,16 @@
 """Pay with Tap Tap: a customer shows a short-lived code, the shop charges it, the customer approves.
 
-Tap Tap never stores a card or holds a balance. The customer starts every payment by showing their code and
-approves the exact amount on their own phone. In live mode the approval has to hand over to a payment provider
-(a card saved with the provider, or UPI); that hop is not built, so this method only works in mock mode for now.
+Tap Tap never holds a balance and never sees a card number. The customer starts every payment by showing their
+code and approves the exact amount on their own phone, paying with a card or UPI ID saved in their wallet. In live
+mode saving a card and charging it has to go through a payment provider; that hop is not built, so saving
+methods and approving only work in mock mode for now.
 """
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,7 +21,7 @@ from .auth import Principal, require_principal
 from .config import get_settings
 from .db import get_db
 from .errors import ApiError
-from .models import Merchant, PayCode, Payment, User, as_utc, new_id, utcnow
+from .models import Merchant, PayCode, Payment, SavedMethod, User, as_utc, new_id, utcnow
 from .providers.base import NormalizedEvent
 
 router = APIRouter(prefix="/v1/wallet")
@@ -39,6 +42,15 @@ def resolve_pay_code(db: Session, request: Request, code: str, merchant: Merchan
     if user.tenant_id == merchant.tenant_id:
         raise ApiError(422, "own_shop", "You cannot pay your own shop with your own Tap Tap code")
     return row, user
+
+
+def _methods(db: Session, user: User) -> list[SavedMethod]:
+    return list(db.scalars(select(SavedMethod).where(SavedMethod.user_id == user.id, SavedMethod.deleted_at.is_(None))
+                           .order_by(SavedMethod.created_at)).all())
+
+
+def _method_dict(m: SavedMethod) -> dict:
+    return {"id": m.id, "kind": m.kind, "label": m.label, "last4": m.last4, "upi_id": m.upi_id}
 
 
 def _request_dict(db: Session, p: Payment) -> dict:
@@ -71,7 +83,8 @@ def pending_requests(p: Principal = Depends(require_principal), db: Session = De
     user = current_user(db, p)
     rows = db.scalars(select(Payment).where(Payment.customer_user_id == user.id, Payment.method == "taptap",
                                             Payment.state == states.REQUIRES_ACTION).order_by(Payment.created_at.desc())).all()
-    return {"data": [_request_dict(db, r) for r in rows]}
+    has = bool(_methods(db, user))
+    return {"data": [{**_request_dict(db, r), "has_method": has} for r in rows]}
 
 
 @router.get("/history")
@@ -83,9 +96,54 @@ def wallet_history(p: Principal = Depends(require_principal), db: Session = Depe
     return {"data": [_request_dict(db, r) for r in rows]}
 
 
+class MethodIn(BaseModel):
+    kind: str = Field(pattern="^(card|upi)$")
+    label: str = Field(default="", max_length=40)  # for a card: its brand, for example Visa
+    last4: str | None = None
+    upi_id: str | None = Field(default=None, max_length=100)
+
+
+@router.get("/methods")
+def list_methods(p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    return {"data": [_method_dict(m) for m in _methods(db, current_user(db, p))]}
+
+
+@router.post("/methods", status_code=201)
+def add_method(body: MethodIn, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    user = current_user(db, p)
+    if get_settings().provider_mode != "mock":
+        # A real card has to be saved with the provider (Stripe or Razorpay) so Tap Tap never touches it. Not built yet.
+        raise ApiError(501, "not_available", "Saving a card or UPI ID is not available yet")
+    if len(_methods(db, user)) >= 5:
+        raise ApiError(422, "too_many_methods", "You can keep up to 5 cards or UPI IDs. Remove one first.")
+    if body.kind == "card":
+        if not body.last4 or not re.fullmatch(r"\d{4}", body.last4):
+            raise ApiError(422, "invalid_card", "Enter only the last 4 digits of the card. Never send the full number.")
+        m = SavedMethod(user_id=user.id, kind="card", label=(body.label.strip() or "Card"), last4=body.last4)
+    else:
+        vpa = (body.upi_id or "").strip().lower()
+        if not re.fullmatch(r"[a-z0-9._-]{2,64}@[a-z][a-z0-9]{1,30}", vpa):
+            raise ApiError(422, "invalid_upi", "That does not look like a UPI ID, for example name@bank")
+        m = SavedMethod(user_id=user.id, kind="upi", label="UPI", upi_id=vpa)
+    db.add(m); db.commit()
+    return _method_dict(m)
+
+
+@router.delete("/methods/{method_id}")
+def remove_method(method_id: str, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    user = current_user(db, p)
+    m = db.get(SavedMethod, method_id)
+    if not m or m.user_id != user.id or m.deleted_at:
+        raise ApiError(404, "not_found", "Not found")
+    m.deleted_at = utcnow(); db.commit()
+    return {"ok": True}
+
+
 def _decide(db: Session, payment: Payment, kind: str, reason: str | None) -> dict:
     if payment.state != states.REQUIRES_ACTION:
         raise ApiError(409, "invalid_state", "This request is no longer waiting for you")
+    if kind == "payment.captured" and not _methods(db, db.get(User, payment.customer_user_id)):
+        raise ApiError(409, "no_funding_method", "Add a card or UPI ID to your Tap Tap wallet first, then approve")
     if get_settings().provider_mode != "mock":
         # Live approval must charge the customer's own payment method through a provider. Not built yet.
         raise ApiError(501, "not_available", "Paying with Tap Tap is not available yet")

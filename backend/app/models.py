@@ -104,6 +104,22 @@ class PayCode(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SavedMethod(Base):
+    """A way a customer pays from their Tap Tap wallet: a card or a UPI ID. Only a label and the last 4 digits
+    (or the UPI ID) are kept here. The card itself is never seen or stored by Tap Tap; in live mode it is saved
+    with the payment provider and only that provider's reference lives here."""
+    __tablename__ = "saved_methods"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("sm"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # card | upi
+    label: Mapped[str] = mapped_column(String(60))
+    last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    upi_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    provider_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Merchant(Base):
     __tablename__ = "merchants"
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("mer"))
