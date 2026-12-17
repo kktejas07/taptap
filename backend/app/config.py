@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     # "mock": every country and method routes to the mock adapter (local dev, app testing)
     # "live": routes to Stripe / PhonePe by country and method
     provider_mode: str = "mock"
+    # A shop must have somewhere to receive money (UPI ID or bank account) before it can take any payment.
+    require_payout: bool = True
     platform_fee_bps: int = 0
     # Postal mail server for receipts. Keep the key in the environment or .env, never in code.
     postal_url: str = ""

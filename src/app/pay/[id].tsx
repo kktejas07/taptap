@@ -87,6 +87,7 @@ export default function PaymentScreen() {
             <LogoMark size={96} onDark />
             <Text style={s.paid}>{p.state === 'captured' ? 'Paid.' : 'Refunded'}</Text>
             <Text style={s.amountLight}>{amount}</Text>
+            {p.provider === 'mock' && <Text style={{ color: '#FFD479', fontWeight: '700', textAlign: 'center', marginTop: 8 }}>Test payment. No real money moved.</Text>}
           </View>
           <View style={s.darkCard}>
             <Row label="Method" value={p.method === 'card_tap' ? 'Card tap' : p.method === 'taptap' ? 'Tap Tap' : 'UPI'} />

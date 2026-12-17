@@ -1,5 +1,5 @@
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiFailure, newIdempotencyKey } from '../lib/api';
@@ -24,6 +24,16 @@ export default function Charge() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
+  const [more, setMore] = useState(false);
+  const [testMode, setTestMode] = useState(false);
+  const [needsPayout, setNeedsPayout] = useState(false);
+  const baseUrl = config?.baseUrl;
+  useEffect(() => {
+    if (!baseUrl) return;
+    let live = true;
+    fetch(baseUrl.replace(/\/+$/, '') + '/health').then((r) => r.json()).then((h) => { if (live) setTestMode(!!h.test_mode); }).catch(() => {});
+    return () => { live = false; };
+  }, [baseUrl]);
   // Same key for the same (amount, method) attempt, so a retry after a timeout cannot double-charge.
   const attempt = useRef<{ sig: string; key: string } | null>(null);
 
@@ -36,7 +46,7 @@ export default function Charge() {
 
   async function charge() {
     if (!minor || !api) return;
-    setBusy(true); setError(''); setOffline(false);
+    setBusy(true); setError(''); setOffline(false); setNeedsPayout(false);
     const sig = `${minor}:${method}:${payCode}`;
     if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() };
     try {
@@ -46,6 +56,7 @@ export default function Charge() {
       router.push({ pathname: '/pay/[id]', params: { id: p.id } });
     } catch (e) {
       setOffline(e instanceof ApiFailure && e.code === 'network');
+      setNeedsPayout(e instanceof ApiFailure && (e.code === 'payout_required' || e.code === 'payout_rejected'));
       setError(e instanceof ApiFailure ? e.message : 'Something went wrong');
     } finally { setBusy(false); }
   }
@@ -55,11 +66,17 @@ export default function Charge() {
       <View style={s.top}><Logo /><Text style={s.cur}>{config.currency}</Text></View>
       <Text style={s.label}>{t('amountToCollect')}</Text>
       <Text style={[s.amount, !amount && { color: colors.mute }]} accessibilityLabel={`Amount ${amount || '0'}`}>{amount || '0'}</Text>
+      {testMode && <Text style={s.test}>Test mode: payments here are practice only. No real money moves.</Text>}
       <View style={s.row}>
         <Chip label={t('tapTap')} on={method === 'taptap'} onPress={() => setMethod('taptap')} />
-        {config.country === 'IN' && <Chip label={t('upiQr')} on={method === 'upi_qr'} onPress={() => setMethod('upi_qr')} />}
-        <Chip label={t('cardTap')} on={method === 'card_tap'} onPress={() => setMethod('card_tap')} />
+        <Chip label="Other ways to pay" on={more || method !== 'taptap'} onPress={() => { setMore(!more); if (more) setMethod('taptap'); }} />
       </View>
+      {(more || method !== 'taptap') && (
+        <View style={s.row}>
+          {config.country === 'IN' && <Chip label={t('upiQr')} on={method === 'upi_qr'} onPress={() => setMethod('upi_qr')} />}
+          <Chip label={t('cardTap')} on={method === 'card_tap'} onPress={() => setMethod('card_tap')} />
+        </View>
+      )}
       {method === 'taptap' && (
         <TextInput accessibilityLabel="Customer's Tap Tap code" value={payCode} onChangeText={(t) => setPayCode(t.replace(/\D/g, '').slice(0, 6))}
           keyboardType="number-pad" placeholder={t('customerCode')} placeholderTextColor="#8A93A8" style={s.code} />
@@ -80,6 +97,7 @@ export default function Charge() {
       {offline
         ? <View style={s.offline}><Text style={s.offTitle}>{t('noInternet')}</Text><Text style={s.offText}>{t('noInternetHelp')}</Text></View>
         : !!error && <Text style={s.err}>{error}</Text>}
+      {needsPayout && <Button title="Add payout details" kind="ghost" onPress={() => router.push('/onboarding/bank')} />}
       <Button title={minor ? `${t('charge')} ${formatMinor(minor, config.currency)}` : t('enterAmount')} onPress={charge} busy={busy} disabled={!minor || (method === 'taptap' && payCode.length !== 6)} />
       <View style={s.links}>
         <Button title={t('today')} kind="ghost" onPress={() => router.push('/today')} style={{ flex: 1 }} />
@@ -109,6 +127,7 @@ function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () 
 
 const s = StyleSheet.create({
   wrap: { flex: 1, padding: 20, gap: 12, backgroundColor: colors.bg, justifyContent: 'space-between' },
+  test: { textAlign: 'center', color: '#8A5A00', backgroundColor: '#FFF4D6', borderRadius: 10, padding: 8, fontWeight: '700' },
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   cur: { color: colors.mute, fontSize: 15, fontWeight: '600' },
   label: { textAlign: 'center', color: colors.mute, fontSize: 15 },

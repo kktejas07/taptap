@@ -6,6 +6,7 @@ os.environ.update(
     TAPPAY_RUN_WEBHOOK_WORKER="false",
     TAPPAY_ADMIN_TOKEN="test-admin",
     TAPPAY_PUSH_ENABLED="false",
+    TAPPAY_REQUIRE_PAYOUT="false",  # most tests are not about payouts; test_payout_required turns it on
 )
 
 import pytest  # noqa: E402
