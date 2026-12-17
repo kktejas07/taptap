@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import admin, email_templates, kyc, limits, mailer, phone as phonefmt, service, tap, tax
+from . import admin, email_templates, facecheck, kyc, limits, mailer, phone as phonefmt, service, tap, tax
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import get_db
@@ -78,7 +78,7 @@ def current_user(db: Session, p: Principal) -> User:
 def user_dict(u: User) -> dict:
     return {"id": u.id, "email": u.email, "name": u.name, "has_pin": bool(u.pin_hash),
             "phone_verified": bool(u.phone_verified_at), "phone_masked": (u.phone[:3] + "•••••" + u.phone[-2:]) if u.phone_verified_at and u.phone else None,
-            "id_review": u.id_review, "id_doc": u.kyc_doc,
+            "id_review": u.id_review, "id_doc": u.kyc_doc, "face_review": u.face_review,
             "notifications": u.notifications or DEFAULT_NOTIFICATIONS}
 
 
@@ -384,6 +384,38 @@ def my_document(body: DocumentIn, request: Request, p: Principal = Depends(requi
     feats = kyc.features(body.doc_type, read, user.name, None)
     tap.open_document_case(db, None, feats, utcnow(), user=user)
     return {"received": True, "message": "Thanks. Your document is waiting for a review."}
+
+
+class FaceIn(BaseModel):
+    frames: list[str] = Field(min_length=facecheck.MIN_FRAMES, max_length=facecheck.MAX_FRAMES)
+    reference_base64: str | None = None  # the face on the ID, kept in the app only until this call
+    consent: bool
+
+
+@router.post("/me/face")
+def my_face(body: FaceIn, request: Request, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
+    """A short selfie clip (the person turns their head). Measured by a VisionaryX server and thrown away; a person reviews the numbers."""
+    if not p.is_owner:
+        raise ApiError(403, "forbidden", "Sign in with your own account to do this")
+    if not facecheck.enabled():
+        raise ApiError(503, "face_check_unavailable", "The face check is not set up yet")
+    rate_limit(request, "face", 5, 3600)
+    user = current_user(db, p)
+    if not body.consent:
+        raise ApiError(422, "consent_required", "You need to agree to the face check first")
+    pics = [*body.frames, *([body.reference_base64] if body.reference_base64 else [])]
+    for b64 in pics:
+        if len(b64) > 2_800_000:
+            raise ApiError(422, "invalid_image", "Send JPEG or PNG frames under 2 MB each")
+        try:
+            data = base64.b64decode(b64, validate=True)
+        except Exception:
+            raise ApiError(422, "invalid_image", "A frame could not be read") from None
+        if not kyc.sniff(data) or len(data) > 2_000_000:
+            raise ApiError(422, "invalid_image", "Send JPEG or PNG frames under 2 MB each")
+    feats = facecheck.features(facecheck.measure(body.frames, body.reference_base64))
+    tap.open_face_case(db, user, feats, utcnow())
+    return {"received": True, "message": "Thanks. Your face check is waiting for a review."}
 
 
 @router.patch("/merchants/{merchant_id}")

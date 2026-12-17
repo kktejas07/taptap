@@ -2,6 +2,7 @@ import { launchCameraAsync, launchImageLibraryAsync } from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import { holdIdPhoto } from '../../lib/idPhoto';
 import { useSession } from '../../lib/session';
 import { Button, colors, form } from '../../lib/ui';
 
@@ -24,6 +25,7 @@ export default function Documents() {
       const res = fromCamera ? await launchCameraAsync(opts) : await launchImageLibraryAsync(opts);
       if (res.canceled || !res.assets?.[0]?.base64) { setBusy(false); return; }
       await api!.sendDocument(doc, res.assets[0].base64);
+      holdIdPhoto(res.assets[0].base64); // memory only, so the face check can compare against it
       setDone(true);
     } catch (e: any) { setErr(e.message ?? 'Could not send the photo'); } finally { setBusy(false); }
   }
@@ -33,7 +35,8 @@ export default function Documents() {
       <ScrollView contentContainerStyle={form.wrap}>
         <Text style={form.h1}>Thanks</Text>
         <Text style={form.mute}>Your ID is waiting for a person to review it. The photo was not saved.</Text>
-        <Button title="Done" onPress={() => router.replace(config?.role === 'customer' ? '/wallet' : '/settings')} />
+        <Button title="Next: face check" onPress={() => router.replace('/onboarding/face')} />
+        <Button title="Later" kind="ghost" onPress={() => { holdIdPhoto(null); router.replace(config?.role === 'customer' ? '/wallet' : '/settings'); }} />
       </ScrollView>
     );
   }

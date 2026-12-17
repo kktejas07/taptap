@@ -23,6 +23,7 @@ export default function Wallet() {
   const [err, setErr] = useState('');
   const [admin, setAdmin] = useState(false);
   const [idReview, setIdReview] = useState<string | null>(null);
+  const [faceReview, setFaceReview] = useState<string | null>(null);
   const [methods, setMethods] = useState<SavedMethod[]>([]);
   const [adding, setAdding] = useState<'' | 'card' | 'upi'>('');
   const [brand, setBrand] = useState('');
@@ -48,7 +49,7 @@ export default function Wallet() {
   // The owner key is the same in customer mode, so an admin can open the dashboard from here too.
   useEffect(() => {
     let live = true;
-    api?.me().then((m) => { if (live) { setAdmin(!!m.user?.is_admin); setIdReview(m.user?.id_review ?? null); } }).catch(() => {});
+    api?.me().then((m) => { if (live) { setAdmin(!!m.user?.is_admin); setIdReview(m.user?.id_review ?? null); setFaceReview(m.user?.face_review ?? null); } }).catch(() => {});
     return () => { live = false; };
   }, [api]);
 
@@ -122,6 +123,8 @@ export default function Wallet() {
         <View style={form.card}>
           <Text style={[s.rowTitle, { paddingVertical: 10 }]}>{idReview === 'reviewed' ? 'ID checked' : idReview === 'rejected' ? 'ID could not be verified' : 'Not checked yet'}</Text>
           <Button title={idReview === 'reviewed' ? 'Check another ID' : 'Check my Aadhaar or PAN'} kind="ghost" onPress={() => router.push('/onboarding/documents')} />
+          <Text style={[s.rowTitle, { paddingVertical: 10 }]}>{faceReview === 'reviewed' ? 'Face checked' : faceReview === 'rejected' ? 'Face check needs another go' : 'Face not checked yet'}</Text>
+          <Button title={faceReview === 'reviewed' ? 'Do the face check again' : 'Do the face check'} kind="ghost" onPress={() => router.push('/onboarding/face')} />
         </View>
 
         <Text style={form.section}>Pay with</Text>

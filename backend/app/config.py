@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     doc_llm_url: str = ""
     doc_llm_api_key: str = ""
     doc_model: str = "qwen2.5vl"
+    # Face check: a VisionaryX server YOU host (its /api/v1/ext/verify/face endpoint, an API key with the 'verify' scope).
+    # Selfie frames are sent for measuring and thrown away on both sides. Empty URL = the face check is off.
+    face_url: str = ""
+    face_key: str = ""
+    face_match_min: float = 0.35  # how closely the selfie must match the face on the ID (cosine, 0 to 1)
     tap_llm_enabled: bool = False
     # "anthropic" (Claude API) or "openai": any OpenAI-compatible server, such as a self-hosted open model on Ollama or vLLM.
     tap_llm_provider: str = "anthropic"
