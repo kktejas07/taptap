@@ -6,7 +6,7 @@ import { useSession } from '../lib/session';
 import { Button, Field, form } from '../lib/ui';
 
 export default function Code() {
-  const { email, baseUrl, dev } = useLocalSearchParams<{ email: string; baseUrl: string; dev?: string }>();
+  const { email, baseUrl, dev, as } = useLocalSearchParams<{ email: string; baseUrl: string; dev?: string; as?: string }>();
   const { save } = useSession();
   const [code, setCode] = useState(dev ?? '');
   const [busy, setBusy] = useState(false);
@@ -23,8 +23,14 @@ export default function Code() {
         const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/v1/limits?country=${m.country}`);
         currency = (await res.json()).currency ?? '';
       }
+      // The choice made on the sign-in screen decides where this account lands.
+      if (as === 'customer') {
+        await save({ baseUrl, deviceToken: r.token, merchantId: m?.id ?? '', country: m?.country ?? '', currency, role: 'customer', email });
+        router.replace('/wallet');
+        return;
+      }
       await save({ baseUrl, deviceToken: r.token, merchantId: m?.id ?? '', country: m?.country ?? '', currency, role: 'owner', email });
-      router.replace(m ? '/' : '/start');
+      router.replace(m ? '/' : as === 'merchant' ? '/onboarding/business' : '/start');
     } catch (e: any) { setErr(e.message ?? 'Could not verify the code'); } finally { setBusy(false); }
   }
   async function resend() {
