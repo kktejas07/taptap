@@ -77,6 +77,7 @@ export class TapPayApi {
       body: JSON.stringify({ merchant_id: this.cfg.merchantId, amount_minor: amountMinor, currency: this.cfg.currency, method, reference, pay_code: payCode }),
     });
   }
+  simulate = (id: string, outcome: 'captured' | 'declined') => this.call<{ payment: Payment }>(`/v1/dev/payments/${id}/simulate`, { method: 'POST', body: JSON.stringify({ outcome }) });
   getPayment = (id: string) => this.call<Payment>(`/v1/payments/${id}`);
   cancelPayment = (id: string) => this.call<Payment>(`/v1/payments/${id}/cancel`, { method: 'POST' });
   listPayments = () => this.call<{ data: Payment[] }>(`/v1/payments?merchant_id=${this.cfg.merchantId}`).then((r) => r.data);
