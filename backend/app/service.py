@@ -88,28 +88,32 @@ def create_payment(db: Session, merchant: Merchant, *, amount_minor: int, curren
     return payment, True
 
 
-_pos_poll_at: dict[str, float] = {}  # payment id -> last Razorpay POS poll (docs: poll the order every 10s)
+_pos_poll_at: dict[str, float] = {}  # payment id -> last Razorpay poll (throttled to 10s)
 
 
 def reconcile_pos_payment(db: Session, payment: Payment) -> bool:
-    """Razorpay POS payments can also be learned by polling the order, not only by webhook (a webhook that
+    """Razorpay POS orders and UPI QR codes can also be learned by polling, not only by webhook (a webhook that
     cannot reach the server must not leave a paid bill showing as waiting). Best effort, throttled to 10s."""
-    if payment.provider != "razorpay" or payment.method != "card_tap" or not (payment.provider_ref or "").startswith("order_"):
+    ref = payment.provider_ref or ""
+    if payment.provider != "razorpay" or payment.state not in (states.CREATED, states.REQUIRES_ACTION):
         return False
-    if payment.state not in (states.CREATED, states.REQUIRES_ACTION):
+    is_pos = payment.method == "card_tap" and ref.startswith("order_")
+    is_qr = payment.method == "upi_qr" and ref.startswith("qr_")
+    if not (is_pos or is_qr):
         return False
     now = time.monotonic()
     if now - _pos_poll_at.get(payment.id, 0) < 10:
         return False
     _pos_poll_at[payment.id] = now
     try:
-        paid = get_adapter("razorpay").pos_payment_paid(payment.provider_ref)
+        adapter = get_adapter("razorpay")
+        paid = adapter.pos_payment_paid(ref) if is_pos else adapter.qr_payment_paid(ref, payment.merchant.provider_account_id)
     except ProviderError:
         return False
     if not paid:
         return False
-    apply_event(db, "razorpay", NormalizedEvent(f"pos-poll:{payment.provider_ref}", "payment.captured",
-                                                provider_ref=payment.provider_ref))
+    prefix = "pos-poll" if is_pos else "qr-poll"
+    apply_event(db, "razorpay", NormalizedEvent(f"{prefix}:{ref}", "payment.captured", provider_ref=ref))
     return True
 
 
@@ -153,6 +157,12 @@ def apply_event(db: Session, provider: str, event: NormalizedEvent) -> str:
 
     if event.kind.startswith("refund."):
         return _apply_refund_event(db, event)
+    if event.kind in ("transfer.processed", "transfer.failed"):
+        return _apply_transfer_event(db, event)
+    if event.kind == "account.status":
+        return _apply_account_status_event(db, event)
+    if event.kind.startswith("payment.dispute."):
+        return _apply_dispute_event(db, event)
 
     payment = _find_payment(db, event)
     if not payment:
@@ -262,6 +272,64 @@ def _apply_refund_event(db: Session, event: NormalizedEvent) -> str:
         webhooks_out.emit(db, payment.merchant.tenant_id, "refund.failed", refund_dict(refund))
     db.commit()
     alerts.notify_refund(db, payment, refund, "refund_succeeded" if refund.state == "succeeded" else "refund_failed")
+    return "applied"
+
+
+def _apply_transfer_event(db: Session, event: NormalizedEvent) -> str:
+    payment = db.get(Payment, event.payment_id) if event.payment_id else None
+    if not payment and event.transfer_ref:
+        payment = db.scalar(select(Payment).where(Payment.transfer_ref == event.transfer_ref))
+    if not payment:
+        db.commit()
+        return "unknown_transfer"
+    new_state = "done" if event.kind == "transfer.processed" else "failed"
+    changed = payment.transfer_state != new_state
+    if event.transfer_ref and not payment.transfer_ref:
+        payment.transfer_ref = event.transfer_ref
+    payment.transfer_state = new_state
+    record(db, payment, event.kind.replace(".", "_"),
+           {"transfer_ref": event.transfer_ref, "reason": (event.failure_reason or "")[:300] or None})
+    db.commit()
+    if changed and new_state == "failed":
+        net = payment.amount_minor - payment.amount_minor * get_settings().platform_fee_bps // 10_000
+        alerts.notify_settlement(db, payment, net, "settlement_failed")
+    return "applied" if changed else "noop"
+
+
+def _apply_account_status_event(db: Session, event: NormalizedEvent) -> str:
+    if not event.account_id or not event.account_status:
+        db.commit()
+        return "ignored"
+    merchant = db.scalar(select(Merchant).where(Merchant.provider_account_id == event.account_id))
+    if not merchant:
+        db.commit()
+        return "unknown_account"
+    new_status = event.account_status[:24]
+    if merchant.route_status == new_status:
+        db.commit()
+        return "noop"
+    merchant.route_status = new_status
+    db.commit()
+    return "applied"
+
+
+def _apply_dispute_event(db: Session, event: NormalizedEvent) -> str:
+    payment = _find_payment(db, event)
+    if not payment:
+        db.commit()
+        return "unknown_payment"
+    detail = {"dispute_id": event.dispute_id, "reason": (event.failure_reason or "")[:300] or None}
+    record(db, payment, event.kind.replace("payment.", "").replace(".", "_"), detail)
+    if event.kind in ("payment.dispute.created", "payment.dispute.lost"):
+        payment.needs_review = True
+        if event.kind == "payment.dispute.created":
+            _emit(db, payment, "payment.needs_review")
+        db.commit()
+        if event.kind == "payment.dispute.created":
+            push.payment_needs_review(db, payment)
+            alerts.notify_payment(db, payment, "needs_review")
+        return "needs_review"
+    db.commit()
     return "applied"
 
 

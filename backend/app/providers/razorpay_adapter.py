@@ -164,6 +164,11 @@ class RazorpayAdapter:
         items = ((body.get("payments") or {}).get("items")) or []
         return any(i.get("status") in ("authorized", "captured") for i in items)
 
+    def qr_payment_paid(self, qr_id: str, merchant_account_id: str | None = None) -> bool:
+        """Poll a UPI QR code (fallback when qr_code.credited is missed or delayed): paid once a payment is captured."""
+        body = self._request("GET", f"/v1/payments/qr_codes/{qr_id}/payments", merchant_account_id)
+        return any(i.get("status") == "captured" for i in body.get("items") or [])
+
     def _close_pos_checkout(self, device_id: str | None) -> None:
         if not device_id:
             raise ProviderError("razorpay POS device is not configured for this shop")
@@ -191,7 +196,15 @@ class RazorpayAdapter:
         if provider_ref.startswith("order_"):  # POS checkout: Razorpay closes the latest open checkout on the device
             self._close_pos_checkout(device_id or self.pos_device_id or None)
         elif provider_ref:
-            self._request("POST", f"/v1/payments/qr_codes/{provider_ref}/close", merchant_account_id)
+            try:
+                self._request("POST", f"/v1/payments/qr_codes/{provider_ref}/close", merchant_account_id)
+            except ProviderError as exc:
+                # QR auto-closes at 15 min before the 20-min sweeper; treat already-closed unpaid QRs as cancelled,
+                # but never cancel if a captured payment actually landed on it.
+                if "already closed" not in str(exc).lower():
+                    raise
+                if self.qr_payment_paid(provider_ref, merchant_account_id):
+                    raise ProviderError("razorpay: QR code already paid") from exc
 
     def refund(self, data: RefundInput) -> ProviderRefund:
         if data.amount_minor < 1:
@@ -240,6 +253,13 @@ class RazorpayAdapter:
                 return NormalizedEvent(event_id, "ignored")
             return NormalizedEvent(event_id, "payment.captured", payment_id=(qr.get("notes") or {}).get("payment_id"),
                                    provider_ref=qr.get("id"))
+        if name == "qr_code.closed":
+            qr = (payload.get("qr_code") or {}).get("entity") or {}
+            # A single-use QR also closes after being paid; never cancel a QR that received money.
+            if (qr.get("payments_count_received") or 0) > 0 or (qr.get("payments_amount_received") or 0) > 0:
+                return NormalizedEvent(event_id, "ignored")
+            return NormalizedEvent(event_id, "payment.cancelled", payment_id=(qr.get("notes") or {}).get("payment_id"),
+                                   provider_ref=qr.get("id"))
         if name in ("payment.authorized", "payment.captured", "payment.failed"):
             pay = (payload.get("payment") or {}).get("entity") or {}
             # POS payments carry the store (and, on the device, the device id); online checkout payments do not.
@@ -264,6 +284,21 @@ class RazorpayAdapter:
             kind = "refund.succeeded" if name == "refund.processed" else "refund.failed"
             return NormalizedEvent(event_id, kind, refund_id=ref.get("receipt") or (ref.get("notes") or {}).get("refund_id"),
                                    refund_provider_ref=ref.get("id"))
+        if name in ("transfer.processed", "transfer.failed"):
+            trf = (payload.get("transfer") or {}).get("entity") or {}
+            notes = trf.get("notes") if isinstance(trf.get("notes"), dict) else {}
+            return NormalizedEvent(event_id, name, payment_id=notes.get("payment_id"),
+                                   transfer_ref=trf.get("id"), failure_reason=trf.get("failure_reason"))
+        if name in ("account.activated", "account.suspended", "account.rejected"):
+            acc = (payload.get("account") or {}).get("entity") or {}
+            status = acc.get("status") or name.split(".", 1)[1]
+            return NormalizedEvent(event_id, "account.status", account_id=acc.get("id"), account_status=status)
+        if name in ("payment.dispute.created", "payment.dispute.won", "payment.dispute.lost", "payment.dispute.closed"):
+            disp = (payload.get("dispute") or {}).get("entity") or {}
+            notes = disp.get("notes") if isinstance(disp.get("notes"), dict) else {}
+            return NormalizedEvent(event_id, name, payment_id=notes.get("payment_id"),
+                                   provider_ref=disp.get("payment_id"), dispute_id=disp.get("id"),
+                                   failure_reason=disp.get("reason_code"))
         return NormalizedEvent(event_id, "ignored")
 
     def _verify_signature(self, signature: str, body: bytes) -> None:

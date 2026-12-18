@@ -400,6 +400,154 @@ def test_razorpay_pos_needs_a_device_and_a_rupee(client, tenant, monkeypatch):
     assert pay(client, key, m2["id"], 50, "INR", "card_tap").status_code == 502  # below the 100 paise minimum
 
 
+def test_razorpay_qr_closed_cancels_unpaid_but_ignores_paid(client, tenant, monkeypatch):
+    from app.db import SessionLocal
+    from app.models import Payment
+    from app.providers.razorpay_adapter import RazorpayAdapter
+
+    monkeypatch.setattr(get_settings(), "provider_mode", "live")
+    state = {"paid": False}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/v1/payments/qr_codes":
+            return httpx.Response(200, json={"id": "qr_ABC", "image_url": "https://x/qr.png", "image_content": "upi://pay?pa=x"})
+        if req.url.path == "/v1/payments/qr_codes/qr_ABC/payments":
+            items = [{"id": "pay_XYZ", "status": "captured"}] if state["paid"] else []
+            return httpx.Response(200, json={"items": items})
+        return httpx.Response(404)
+
+    install_adapter(RazorpayAdapter("rzp_test_k", "s", RZP_SECRET, client=httpx.Client(transport=httpx.MockTransport(handler))))
+    key = tenant["secret_key"]
+    m = make_merchant(client, key, "IN")
+    p = pay(client, key, m["id"], 10000, "INR", "upi_qr").json()
+
+    paid_closed = json.dumps({"event": "qr_code.closed", "payload": {"qr_code": {
+        "entity": {"id": "qr_ABC", "payments_count_received": 1, "payments_amount_received": 10000,
+                   "notes": {"payment_id": p["id"]}}}}}).encode()
+    r = client.post("/v1/providers/razorpay/webhook", content=paid_closed,
+                    headers={**rzp_sig(paid_closed), "x-razorpay-event-id": "evt_qr_paid_closed"})
+    assert r.json()["outcome"] == "ignored"
+    with SessionLocal() as db:
+        assert db.get(Payment, p["id"]).state == "requires_action"
+
+    unpaid_closed = json.dumps({"event": "qr_code.closed", "payload": {"qr_code": {
+        "entity": {"id": "qr_ABC", "payments_count_received": 0, "payments_amount_received": 0,
+                   "notes": {"payment_id": p["id"]}}}}}).encode()
+    r = client.post("/v1/providers/razorpay/webhook", content=unpaid_closed,
+                    headers={**rzp_sig(unpaid_closed), "x-razorpay-event-id": "evt_qr_unpaid_closed"})
+    assert r.json()["outcome"] == "applied"
+    assert get_payment(client, key, p["id"])["state"] == "cancelled"
+
+
+def test_razorpay_qr_cancel_already_closed_checks_paid():
+    import pytest
+
+    from app.providers.base import ProviderError
+    from app.providers.razorpay_adapter import RazorpayAdapter
+
+    state = {"paid": False}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/v1/payments/qr_codes/qr_1/close":
+            return httpx.Response(400, json={"error": {"description": "QR Code is already closed"}})
+        if req.url.path == "/v1/payments/qr_codes/qr_1/payments":
+            items = [{"id": "pay_1", "status": "captured"}] if state["paid"] else []
+            return httpx.Response(200, json={"items": items})
+        return httpx.Response(404)
+
+    a = RazorpayAdapter("rzp_test_k", "s", RZP_SECRET, client=httpx.Client(transport=httpx.MockTransport(handler)))
+    a.cancel("qr_1", None)  # unpaid + already closed -> succeeds idempotently
+    state["paid"] = True
+    with pytest.raises(ProviderError, match="already paid"):
+        a.cancel("qr_1", None)  # paid + already closed -> refuse to cancel
+
+
+def test_razorpay_qr_poll_reconciles_without_webhook(client, tenant, monkeypatch):
+    from app.providers.razorpay_adapter import RazorpayAdapter
+
+    monkeypatch.setattr(get_settings(), "provider_mode", "live")
+    calls: list = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append((req.method, req.url.path))
+        if req.url.path == "/v1/payments/qr_codes":
+            return httpx.Response(200, json={"id": "qr_POLL1", "image_url": "https://x/qr.png", "image_content": "upi://pay?pa=x"})
+        if req.url.path == "/v1/payments/qr_codes/qr_POLL1/payments":
+            return httpx.Response(200, json={"items": [{"id": "pay_QR1", "status": "captured"}]})
+        return httpx.Response(404)
+
+    install_adapter(RazorpayAdapter("rzp_test_k", "s", RZP_SECRET, client=httpx.Client(transport=httpx.MockTransport(handler))))
+    key = tenant["secret_key"]
+    m = make_merchant(client, key, "IN")
+    p = pay(client, key, m["id"], 25000, "INR", "upi_qr").json()
+    got = get_payment(client, key, p["id"])
+    assert got["state"] == "captured"
+    assert ("GET", "/v1/payments/qr_codes/qr_POLL1/payments") in calls
+
+
+def test_razorpay_transfer_account_and_dispute_webhooks(client, tenant, monkeypatch):
+    from app.db import SessionLocal
+    from app.models import Merchant, Payment
+
+    monkeypatch.setattr(get_settings(), "provider_mode", "live")
+    install_adapter(razorpay_adapter([]))
+    key = tenant["secret_key"]
+    m = make_merchant(client, key, "IN")
+    p = pay(client, key, m["id"], 40000, "INR", "upi_qr").json()
+
+    # Seed linked account + transfer ref as Route would have done.
+    with SessionLocal() as db:
+        mm = db.get(Merchant, m["id"])
+        mm.provider_account_id = "acc_SHOP99"
+        mm.route_status = "activated"
+        pp = db.get(Payment, p["id"])
+        pp.transfer_ref = "trf_99"
+        pp.transfer_state = "done"
+        db.commit()
+
+    # transfer.failed flips transfer_state -> failed
+    trf_fail = json.dumps({"event": "transfer.failed", "payload": {"transfer": {
+        "entity": {"id": "trf_99", "status": "failed", "failure_reason": "bank_rejected",
+                   "notes": {"payment_id": p["id"]}}}}}).encode()
+    assert client.post("/v1/providers/razorpay/webhook", content=trf_fail,
+                       headers={**rzp_sig(trf_fail), "x-razorpay-event-id": "evt_trf_fail"}).json()["outcome"] == "applied"
+    with SessionLocal() as db:
+        assert db.get(Payment, p["id"]).transfer_state == "failed"
+
+    # transfer.processed flips transfer_state -> done
+    trf_ok = json.dumps({"event": "transfer.processed", "payload": {"transfer": {
+        "entity": {"id": "trf_99", "status": "processed", "notes": {"payment_id": p["id"]}}}}}).encode()
+    assert client.post("/v1/providers/razorpay/webhook", content=trf_ok,
+                       headers={**rzp_sig(trf_ok), "x-razorpay-event-id": "evt_trf_ok"}).json()["outcome"] == "applied"
+    with SessionLocal() as db:
+        assert db.get(Payment, p["id"]).transfer_state == "done"
+
+    # account.suspended updates merchant.route_status
+    acc_susp = json.dumps({"event": "account.suspended", "payload": {"account": {
+        "entity": {"id": "acc_SHOP99", "status": "suspended"}}}}).encode()
+    assert client.post("/v1/providers/razorpay/webhook", content=acc_susp,
+                       headers={**rzp_sig(acc_susp), "x-razorpay-event-id": "evt_acc_susp"}).json()["outcome"] == "applied"
+    with SessionLocal() as db:
+        assert db.get(Merchant, m["id"]).route_status == "suspended"
+
+    # payment.dispute.created flags needs_review
+    disp = json.dumps({"event": "payment.dispute.created", "payload": {"dispute": {
+        "entity": {"id": "disp_1", "payment_id": "pay_XYZ", "reason_code": "fraudulent",
+                   "notes": {"payment_id": p["id"]}}}}}).encode()
+    assert client.post("/v1/providers/razorpay/webhook", content=disp,
+                       headers={**rzp_sig(disp), "x-razorpay-event-id": "evt_disp_1"}).json()["outcome"] == "needs_review"
+    got = get_payment(client, key, p["id"])
+    assert got["needs_review"] is True
+    assert any(e["type"] == "dispute_created" for e in got["events"])
+
+    # payment.dispute.won logs outcome
+    disp_won = json.dumps({"event": "payment.dispute.won", "payload": {"dispute": {
+        "entity": {"id": "disp_1", "payment_id": "pay_XYZ", "notes": {"payment_id": p["id"]}}}}}).encode()
+    assert client.post("/v1/providers/razorpay/webhook", content=disp_won,
+                       headers={**rzp_sig(disp_won), "x-razorpay-event-id": "evt_disp_won"}).json()["outcome"] == "applied"
+    assert any(e["type"] == "dispute_won" for e in get_payment(client, key, p["id"])["events"])
+
+
 def test_connection_token_returns_secret_and_location(client, tenant, monkeypatch):
     monkeypatch.setattr(get_settings(), "provider_mode", "live")
 

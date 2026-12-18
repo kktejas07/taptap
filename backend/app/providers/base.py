@@ -53,13 +53,18 @@ class ProviderRefund:
 @dataclass
 class NormalizedEvent:
     event_id: str
-    # payment.captured | payment.declined | payment.cancelled | refund.succeeded | refund.failed | ignored
+    # payment.captured | payment.declined | payment.cancelled | refund.succeeded | refund.failed |
+    # transfer.processed | transfer.failed | account.status | payment.dispute.* | ignored
     kind: str
     payment_id: str | None = None
     provider_ref: str | None = None
     refund_id: str | None = None
     refund_provider_ref: str | None = None
     failure_reason: str | None = None
+    transfer_ref: str | None = None
+    account_id: str | None = None
+    account_status: str | None = None
+    dispute_id: str | None = None
 
 
 class ProviderAdapter(Protocol):
