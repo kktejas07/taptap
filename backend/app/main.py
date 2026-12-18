@@ -74,9 +74,10 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Tap-to-Pay Platform API", version="0.1.0", lifespan=lifespan)
 
 
+CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 _origins = [o.strip() for o in get_settings().cors_origin.split(",") if o.strip()]
 if _origins:
-    app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["GET", "POST", "PATCH"],
+    app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=CORS_ALLOW_METHODS,
                        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"])
 
 

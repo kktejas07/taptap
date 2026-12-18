@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
 
 export const colors = { bg: '#F5F6FA', ink: '#0F1A3D', mute: '#55607A', brand: '#2447F9', accent: '#D81F2A', ok: '#0E7C55', bad: '#C62828', warn: '#8A5A00', line: '#DDE1EC', card: '#FFFFFF' };
 
@@ -37,14 +38,71 @@ export const form = StyleSheet.create({
   section: { fontSize: 13, fontWeight: '700', color: colors.mute, letterSpacing: 1, textTransform: 'uppercase' },
 });
 
-export function Field({ label, ...props }: { label: string } & TextInputProps) {
+export function Field({ label, secureTextEntry, style, ...props }: { label: string } & TextInputProps) {
+  const [revealed, setRevealed] = useState(false);
   return (
     <View style={{ gap: 6 }}>
       <Text style={form.label}>{label}</Text>
-      <TextInput accessibilityLabel={label} placeholderTextColor="#8A93A8" autoCorrect={false} {...props} style={[form.input, props.style]} />
+      <View style={{ position: 'relative', justifyContent: 'center' }}>
+        <TextInput
+          accessibilityLabel={label}
+          placeholderTextColor="#8A93A8"
+          autoCorrect={false}
+          {...props}
+          secureTextEntry={!!secureTextEntry && !revealed}
+          style={[form.input, secureTextEntry && { paddingRight: 48 }, style]}
+        />
+        {!!secureTextEntry && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={revealed ? `Hide ${label}` : `Show ${label}`}
+            accessibilityState={{ expanded: revealed }}
+            hitSlop={8}
+            onPress={() => setRevealed((v) => !v)}
+            style={fieldStyles.eyeBtn}
+          >
+            <EyeIcon open={revealed} />
+          </Pressable>
+        )}
+      </View>
     </View>
   );
 }
+
+function EyeIcon({ open }: { open: boolean }) {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"
+        stroke={colors.mute}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Circle cx={12} cy={12} r={2.8} stroke={colors.mute} strokeWidth={1.8} />
+      {!open && (
+        <Path
+          d="M4 4l16 16"
+          stroke={colors.mute}
+          strokeWidth={1.8}
+          strokeLinecap="round"
+        />
+      )}
+    </Svg>
+  );
+}
+
+const fieldStyles = StyleSheet.create({
+  eyeBtn: {
+    position: 'absolute',
+    right: 4,
+    width: 42,
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+  },
+});
 
 export function RowLink({ title, sub, onPress, last, danger }: { title: string; sub?: string; onPress: () => void; last?: boolean; danger?: boolean }) {
   return (

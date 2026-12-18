@@ -174,3 +174,33 @@ def test_gateways_screen_status_encrypted_save_and_clear(client, monkeypatch):
     registry._adapters.pop("razorpay", None)
     registry._adapters.pop("stripe", None)
     assert client.post("/v1/admin/merchants/nope/join-code", headers=auth(boss)).status_code == 404
+
+
+def test_cors_allows_put_and_delete_preflight():
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.testclient import TestClient
+
+    from app.main import CORS_ALLOW_METHODS
+
+    app = FastAPI()
+    app.add_middleware(CORSMiddleware, allow_origins=["https://taptap.example.com"],
+                       allow_methods=CORS_ALLOW_METHODS, allow_headers=["Authorization", "Content-Type"])
+
+    @app.put("/v1/admin/gateways/razorpay")
+    def _put():
+        return {"ok": True}
+
+    @app.delete("/v1/wallet/methods/m1")
+    def _del():
+        return {"ok": True}
+
+    c = TestClient(app)
+    for method, path in (("PUT", "/v1/admin/gateways/razorpay"), ("DELETE", "/v1/wallet/methods/m1")):
+        r = c.options(path, headers={
+            "Origin": "https://taptap.example.com",
+            "Access-Control-Request-Method": method,
+            "Access-Control-Request-Headers": "Authorization, Content-Type",
+        })
+        assert r.status_code == 200, f"{method} preflight failed: {r.status_code}"
+        assert method in r.headers.get("access-control-allow-methods", "")

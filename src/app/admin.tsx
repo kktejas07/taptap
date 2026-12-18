@@ -458,47 +458,134 @@ function Gateways() {
 
   if (!st) return <Text style={form.mute}>Loading gateway status…</Text>;
   const src = (s: string) => s === 'settings' ? 'saved here' : s === 'environment' ? 'server environment' : 'not set';
+  const boolPill = (on: boolean, yes = 'Set', no = 'Not set') => (
+    <Pill text={on ? yes : no} tone={on ? colors.ok : colors.mute} bg={on ? '#E7F3EE' : '#EEF1F8'} />
+  );
   return (
-    <>
-      <Text style={form.mute}>Keys saved here are encrypted on the server and win over environment variables. They are never shown again — only a preview. Leave a field blank to keep the current value.</Text>
-      {!st.encryption_ready && <Text style={form.err}>Saving is off: set TAPPAY_SETTINGS_ENCRYPTION_KEY on the server (see README), or keep using environment variables.</Text>}
+    <View style={gw.list}>
+      <View style={gw.notice}>
+        <Text style={gw.noticeText}>
+          Keys saved here are encrypted on the server and override environment variables. Saved secrets are never returned by the API — only a status and preview. Leave a field blank to keep the current value.
+        </Text>
+      </View>
 
-      <Section title={`Razorpay — ${st.razorpay.configured ? 'connected' : 'not connected'}`}>
-        <View style={form.card}>
-          <Text style={form.mute}>Key ID: {st.razorpay.key_id_preview || '—'} ({src(st.razorpay.key_id_source)}) · Secret: {st.razorpay.key_secret_set ? 'set' : 'not set'} · Webhook secret: {st.razorpay.webhook_secret_set ? 'set' : 'not set'}</Text>
-          <Text style={form.mute}>POS card tap: {st.razorpay.pos_enabled ? 'on' : 'off'} · Device: {st.razorpay.pos_device_set ? 'set' : 'not set'} · Store: {st.razorpay.pos_store_set ? 'set' : 'not set'}</Text>
-          <Field label="Key ID (rzp_test_… or rzp_live_…)" value={rz.key_id} onChangeText={(v) => setRz({ ...rz, key_id: v.trim() })} autoCapitalize="none" autoCorrect={false} placeholder="Leave blank to keep" />
-          <Field label="Key secret" value={rz.key_secret} onChangeText={(v) => setRz({ ...rz, key_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
-          <Field label="Webhook secret" value={rz.webhook_secret} onChangeText={(v) => setRz({ ...rz, webhook_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
-          <Field label="POS device ID (optional; per-shop device wins)" value={rz.pos_device_id} onChangeText={(v) => setRz({ ...rz, pos_device_id: v.trim() })} autoCapitalize="none" autoCorrect={false} />
-          <Field label="POS store ID (optional)" value={rz.pos_store_id} onChangeText={(v) => setRz({ ...rz, pos_store_id: v.trim() })} autoCapitalize="none" autoCorrect={false} />
-          <Toggle title="Razorpay POS card tap (India)" sub="Customer taps on the POS device" value={rz.pos_enabled} onChange={(v) => setRz({ ...rz, pos_enabled: v })} />
-          <Button title="Save Razorpay" onPress={() => saveRazorpay()} busy={busy === 'razorpay'} disabled={!st.encryption_ready} />
-          <Button title="Clear saved Razorpay keys" kind="ghost" onPress={() => saveRazorpay(true)} busy={busy === 'razorpay'} disabled={!st.encryption_ready} />
+      {!st.encryption_ready && (
+        <View style={gw.warnBox}>
+          <Text style={gw.warnTitle}>Saving is turned off</Text>
+          <Text style={gw.warnText}>
+            Set TAPPAY_SETTINGS_ENCRYPTION_KEY on the server and redeploy, or configure keys via environment variables.
+          </Text>
+        </View>
+      )}
+
+      <Section title="Razorpay">
+        <View style={[form.card, gw.card]}>
+          <View style={gw.cardHead}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={gw.cardTitle}>Razorpay</Text>
+              <Text style={form.mute}>UPI QR and POS card tap (India)</Text>
+            </View>
+            <Pill
+              text={st.razorpay.configured ? 'Connected' : 'Not connected'}
+              tone={st.razorpay.configured ? colors.ok : colors.warn}
+              bg={st.razorpay.configured ? '#E7F3EE' : '#FBF1DE'}
+            />
+          </View>
+
+          <View style={gw.statusBox}>
+            <View style={gw.statusRow}>
+              <Text style={gw.statusLabel}>Key ID</Text>
+              <Text style={gw.statusVal}>{st.razorpay.key_id_preview || '—'} ({src(st.razorpay.key_id_source)})</Text>
+            </View>
+            <View style={gw.statusRow}>
+              <Text style={gw.statusLabel}>Key secret</Text>
+              {boolPill(st.razorpay.key_secret_set)}
+            </View>
+            <View style={gw.statusRow}>
+              <Text style={gw.statusLabel}>Webhook secret</Text>
+              {boolPill(st.razorpay.webhook_secret_set)}
+            </View>
+            <View style={gw.statusRow}>
+              <Text style={gw.statusLabel}>POS card tap</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
+                {boolPill(st.razorpay.pos_enabled, 'On', 'Off')}
+                <Pill text={`Device: ${st.razorpay.pos_device_set ? 'set' : 'not set'}`} />
+                <Pill text={`Store: ${st.razorpay.pos_store_set ? 'set' : 'not set'}`} />
+              </View>
+            </View>
+          </View>
+
+          <View style={gw.fields}>
+            <Field label="Key ID (rzp_test_… or rzp_live_…)" value={rz.key_id} onChangeText={(v) => setRz({ ...rz, key_id: v.trim() })} autoCapitalize="none" autoCorrect={false} placeholder="Leave blank to keep" />
+            <Field label="Key secret" value={rz.key_secret} onChangeText={(v) => setRz({ ...rz, key_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
+            <Field label="Webhook secret" value={rz.webhook_secret} onChangeText={(v) => setRz({ ...rz, webhook_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
+            <Field label="POS device ID (optional; per-shop device wins)" value={rz.pos_device_id} onChangeText={(v) => setRz({ ...rz, pos_device_id: v.trim() })} autoCapitalize="none" autoCorrect={false} placeholder="Only if you have a Razorpay POS device" />
+            <Field label="POS store ID (optional)" value={rz.pos_store_id} onChangeText={(v) => setRz({ ...rz, pos_store_id: v.trim() })} autoCapitalize="none" autoCorrect={false} placeholder="Only for Razorpay POS Wireless/Wired" />
+          </View>
+
+          <View style={gw.toggleWrap}>
+            <Toggle title="Razorpay POS card tap (India)" sub="Customer taps on the POS device" value={rz.pos_enabled} onChange={(v) => setRz({ ...rz, pos_enabled: v })} last />
+          </View>
+
+          <View style={gw.actions}>
+            <Button title="Save Razorpay" onPress={() => saveRazorpay()} busy={busy === 'razorpay'} disabled={!st.encryption_ready} />
+            <Button title="Clear saved Razorpay keys" kind="ghost" onPress={() => saveRazorpay(true)} busy={busy === 'razorpay'} disabled={!st.encryption_ready} />
+          </View>
         </View>
       </Section>
 
-      <Section title={`Stripe — ${st.stripe.configured ? 'connected' : 'not connected'}`}>
-        <View style={form.card}>
-          <Text style={form.mute}>Secret key: {st.stripe.secret_preview || '—'} ({src(st.stripe.secret_source)}) · Webhook secret: {st.stripe.webhook_secret_set ? 'set' : 'not set'}</Text>
-          <Field label="Secret key (sk_test_… or sk_live_…)" value={sp.secret_key} onChangeText={(v) => setSp({ ...sp, secret_key: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
-          <Field label="Webhook secret (whsec_…)" value={sp.webhook_secret} onChangeText={(v) => setSp({ ...sp, webhook_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
-          <Button title="Save Stripe" onPress={() => saveStripe()} busy={busy === 'stripe'} disabled={!st.encryption_ready} />
-          <Button title="Clear saved Stripe keys" kind="ghost" onPress={() => saveStripe(true)} busy={busy === 'stripe'} disabled={!st.encryption_ready} />
+      <Section title="Stripe">
+        <View style={[form.card, gw.card]}>
+          <View style={gw.cardHead}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={gw.cardTitle}>Stripe</Text>
+              <Text style={form.mute}>Card payments and Terminal</Text>
+            </View>
+            <Pill
+              text={st.stripe.configured ? 'Connected' : 'Not connected'}
+              tone={st.stripe.configured ? colors.ok : colors.warn}
+              bg={st.stripe.configured ? '#E7F3EE' : '#FBF1DE'}
+            />
+          </View>
+
+          <View style={gw.statusBox}>
+            <View style={gw.statusRow}>
+              <Text style={gw.statusLabel}>Secret key</Text>
+              <Text style={gw.statusVal}>{st.stripe.secret_preview || '—'} ({src(st.stripe.secret_source)})</Text>
+            </View>
+            <View style={gw.statusRow}>
+              <Text style={gw.statusLabel}>Webhook secret</Text>
+              {boolPill(st.stripe.webhook_secret_set)}
+            </View>
+          </View>
+
+          <View style={gw.fields}>
+            <Field label="Secret key (sk_test_… or sk_live_…)" value={sp.secret_key} onChangeText={(v) => setSp({ ...sp, secret_key: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
+            <Field label="Webhook secret (whsec_…)" value={sp.webhook_secret} onChangeText={(v) => setSp({ ...sp, webhook_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
+          </View>
+
+          <View style={gw.actions}>
+            <Button title="Save Stripe" onPress={() => saveStripe()} busy={busy === 'stripe'} disabled={!st.encryption_ready} />
+            <Button title="Clear saved Stripe keys" kind="ghost" onPress={() => saveStripe(true)} busy={busy === 'stripe'} disabled={!st.encryption_ready} />
+          </View>
         </View>
       </Section>
 
       <Section title="Payment alerts">
-        <View style={form.card}>
-          <Text style={form.mute}>For payment success, failure, approval requests, refunds and payout releases. A channel also needs its gateway configured on the server (email: Postal; SMS/WhatsApp: see README) — owners keep their own preferences on top of these switches. Sign-in codes and on-demand receipts are not affected.</Text>
-          <Toggle title={`Email alerts ${st.alerts.email_configured ? '' : '(mail server not configured)'}`} sub="Payment received, declined, refunds, releases" value={al.email_enabled} onChange={(v) => setAl({ ...al, email_enabled: v })} />
-          <Toggle title={`SMS alerts ${st.alerts.sms_configured ? '' : '(SMS gateway not configured)'}`} sub="To the owner's verified phone number" value={al.sms_enabled} onChange={(v) => setAl({ ...al, sms_enabled: v })} />
-          <Toggle title={`WhatsApp alerts ${st.alerts.whatsapp_configured ? '' : '(WhatsApp gateway not configured)'}`} sub="To the owner's verified phone number" value={al.whatsapp_enabled} onChange={(v) => setAl({ ...al, whatsapp_enabled: v })} />
-          <Toggle title="Push alerts" sub="Expo push to shop and customer phones" value={al.push_enabled} onChange={(v) => setAl({ ...al, push_enabled: v })} last />
+        <View style={[form.card, gw.card]}>
+          <Text style={form.mute}>
+            For payment success, failure, approval requests, refunds and payout releases. A channel also needs its gateway configured on the server (email: Postal; SMS/WhatsApp: see README) — owners keep their own preferences on top of these switches. Sign-in codes and on-demand receipts are not affected.
+          </Text>
+          <View>
+            <Toggle title={`Email alerts ${st.alerts.email_configured ? '' : '(mail server not configured)'}`} sub="Payment received, declined, refunds, releases" value={al.email_enabled} onChange={(v) => setAl({ ...al, email_enabled: v })} />
+            <Toggle title={`SMS alerts ${st.alerts.sms_configured ? '' : '(SMS gateway not configured)'}`} sub="To the owner's verified phone number" value={al.sms_enabled} onChange={(v) => setAl({ ...al, sms_enabled: v })} />
+            <Toggle title={`WhatsApp alerts ${st.alerts.whatsapp_configured ? '' : '(WhatsApp gateway not configured)'}`} sub="To the owner's verified phone number" value={al.whatsapp_enabled} onChange={(v) => setAl({ ...al, whatsapp_enabled: v })} />
+            <Toggle title="Push alerts" sub="Expo push to shop and customer phones" value={al.push_enabled} onChange={(v) => setAl({ ...al, push_enabled: v })} last />
+          </View>
           <Button title="Save alert switches" onPress={saveAlerts} busy={busy === 'alerts'} disabled={!st.encryption_ready} />
         </View>
       </Section>
-    </>
+    </View>
   );
 }
 
@@ -593,4 +680,23 @@ const s = StyleSheet.create({
   chipText: { fontWeight: '600', color: colors.ink, fontSize: 14 },
   pill: { paddingVertical: 3, paddingHorizontal: 9, borderRadius: 999 },
   pillText: { fontWeight: '800', fontSize: 12 },
+});
+
+const gw = StyleSheet.create({
+  list: { gap: 14 },
+  notice: { backgroundColor: '#EEF1F8', borderRadius: 16, paddingVertical: 12, paddingHorizontal: 16, borderWidth: 1, borderColor: colors.line },
+  noticeText: { color: colors.mute, fontSize: 14, lineHeight: 20 },
+  warnBox: { backgroundColor: '#FBEAEA', borderRadius: 16, paddingVertical: 12, paddingHorizontal: 16, borderWidth: 1, borderColor: '#F2C6C6', gap: 2 },
+  warnTitle: { color: colors.bad, fontSize: 14, fontWeight: '800' },
+  warnText: { color: '#7D1A1A', fontSize: 13, lineHeight: 19 },
+  card: { paddingVertical: 18, gap: 16 },
+  cardHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  cardTitle: { fontSize: 18, fontWeight: '800', color: colors.ink },
+  statusBox: { backgroundColor: '#F7F8FC', borderRadius: 14, borderWidth: 1, borderColor: '#E6EAF2', paddingVertical: 10, paddingHorizontal: 14, gap: 8 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
+  statusLabel: { color: colors.mute, fontSize: 13, fontWeight: '600' },
+  statusVal: { color: colors.ink, fontSize: 13, fontWeight: '700', flexShrink: 1, textAlign: 'right' },
+  fields: { gap: 12 },
+  toggleWrap: { borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line },
+  actions: { gap: 10 },
 });
