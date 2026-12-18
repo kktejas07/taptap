@@ -147,7 +147,15 @@ def test_gateways_screen_status_encrypted_save_and_clear(client, monkeypatch):
     assert "rzpsecretvalue1" not in r.text and "rzpwhsecvalue1" not in r.text  # secrets never come back
     rz = r.json()["razorpay"]
     assert rz["configured"] is True and rz["pos_enabled"] is True and rz["pos_device_set"] is True
-    assert rz["key_id_preview"] == "rzp_test…c123" and rz["key_id_source"] == "settings"
+    assert r.json()["razorpay"]["key_id_preview"] == "rzp_test…c123" and r.json()["razorpay"]["key_id_source"] == "settings"
+    assert r.json()["razorpay"]["key_id"] == "rzp_test_abc123" and r.json()["razorpay"]["pos_device_id"] == "device_42"
+    # Explicit superadmin reveal returns the secret with no-store; non-admins are blocked.
+    assert client.post("/v1/admin/gateways/razorpay/reveal", json={"field": "key_secret"}, headers=auth(owner)).status_code == 403
+    rev = client.post("/v1/admin/gateways/razorpay/reveal", json={"field": "key_secret"}, headers=auth(boss))
+    assert rev.status_code == 200 and rev.json() == {"value": "rzpsecretvalue1"}
+    assert "no-store" in rev.headers.get("cache-control", "")
+    rev_wh = client.post("/v1/admin/gateways/razorpay/reveal", json={"field": "webhook_secret"}, headers=auth(boss))
+    assert rev_wh.status_code == 200 and rev_wh.json() == {"value": "rzpwhsecvalue1"}
     adapter = registry.resolve_adapter("IN", "card_tap")
     assert adapter.name == "razorpay" and adapter.pos_device_id == "device_42"  # saved keys are live for payments
 

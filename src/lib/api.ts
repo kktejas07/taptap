@@ -143,6 +143,8 @@ export class TapPayApi {
   adminSaveRazorpay = (body: Record<string, unknown>) => this.send<GatewayStatus>('PUT', '/v1/admin/gateways/razorpay', body);
   adminSaveStripe = (body: Record<string, unknown>) => this.send<GatewayStatus>('PUT', '/v1/admin/gateways/stripe', body);
   adminSaveAlerts = (body: Record<string, unknown>) => this.send<GatewayStatus>('PUT', '/v1/admin/gateways/alerts', body);
+  adminRevealGatewaySecret = (provider: 'razorpay' | 'stripe', field: 'key_secret' | 'webhook_secret' | 'secret_key') =>
+    this.send<{ value: string }>('POST', `/v1/admin/gateways/${provider}/reveal`, { field });
 
   tapCases = (status = 'pending_human') => this.call<{ data: TapCase[] }>(`/v1/admin/tap/cases?status=${status}`).then((r) => r.data);
   tapRun = () => this.send<{ opened: number }>('POST', '/v1/admin/tap/run');
@@ -177,8 +179,9 @@ export type GatewayStatus = {
   encryption_ready: boolean;
   alerts: { email_enabled: boolean; email_configured: boolean; sms_enabled: boolean; sms_configured: boolean;
     whatsapp_enabled: boolean; whatsapp_configured: boolean; push_enabled: boolean };
-  razorpay: { configured: boolean; key_id_preview: string; key_id_source: string; key_secret_set: boolean;
-    webhook_secret_set: boolean; pos_enabled: boolean; pos_device_set: boolean; pos_store_set: boolean };
+  razorpay: { configured: boolean; key_id?: string; key_id_preview: string; key_id_source: string; key_secret_set: boolean;
+    webhook_secret_set: boolean; pos_enabled: boolean; pos_device_set: boolean; pos_device_id?: string;
+    pos_store_set: boolean; pos_store_id?: string };
   stripe: { configured: boolean; secret_preview: string; secret_source: string; webhook_secret_set: boolean };
 };
 

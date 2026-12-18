@@ -196,10 +196,13 @@ def _gateway_status() -> dict:
         },
         "razorpay": {
             "configured": bool(eff["razorpay_key_id"] and eff["razorpay_key_secret"] and eff["razorpay_webhook_secret"]),
+            "key_id": eff["razorpay_key_id"],
             "key_id_preview": gw.preview(eff["razorpay_key_id"]), "key_id_source": src("razorpay_key_id"),
             "key_secret_set": bool(eff["razorpay_key_secret"]), "webhook_secret_set": bool(eff["razorpay_webhook_secret"]),
             "pos_enabled": bool(eff["razorpay_pos_enabled"]), "pos_device_set": bool(eff["razorpay_pos_device_id"]),
+            "pos_device_id": eff["razorpay_pos_device_id"],
             "pos_store_set": bool(eff["razorpay_pos_store_id"]),
+            "pos_store_id": eff["razorpay_pos_store_id"],
         },
         "stripe": {
             "configured": bool(eff["stripe_secret_key"] and eff["stripe_webhook_secret"]),
@@ -276,6 +279,32 @@ def save_alerts(body: AlertsIn, admin: User = Depends(require_admin), db: Sessio
              "whatsapp_enabled": "whatsapp_alerts_enabled", "push_enabled": "push_alerts_enabled"}
     values = {names[k]: ("true" if v else "false") for k, v in body.model_dump(exclude_unset=True).items()}
     return _save_gateways(values, admin, db, ())
+
+
+class RevealIn(BaseModel):
+    field: str = Field(max_length=40)
+
+
+_REVEAL_MAP: dict[str, dict[str, str]] = {
+    "razorpay": {"key_secret": "razorpay_key_secret", "webhook_secret": "razorpay_webhook_secret"},
+    "stripe": {"secret_key": "stripe_secret_key", "webhook_secret": "stripe_webhook_secret"},
+}
+
+
+@router.post("/gateways/{provider}/reveal")
+def reveal_gateway_secret(provider: str, body: RevealIn, _: User = Depends(require_admin)):
+    """Explicit superadmin-only reveal of one saved gateway secret. Never cached or returned on GET/PUT."""
+    from fastapi.responses import JSONResponse
+
+    from . import gateway_settings as gw
+
+    mapping = _REVEAL_MAP.get(provider)
+    if not mapping or body.field not in mapping:
+        raise ApiError(404, "not_found", "Unknown gateway secret field")
+    value = gw.effective()[mapping[body.field]]
+    if not value:
+        raise ApiError(404, "not_set", "That secret is not set")
+    return JSONResponse({"value": value}, headers={"Cache-Control": "no-store"})
 
 
 # ---- Tap, the audit agent ----------------------------------------------------------------------

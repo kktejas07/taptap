@@ -38,8 +38,31 @@ export const form = StyleSheet.create({
   section: { fontSize: 13, fontWeight: '700', color: colors.mute, letterSpacing: 1, textTransform: 'uppercase' },
 });
 
-export function Field({ label, secureTextEntry, style, ...props }: { label: string } & TextInputProps) {
-  const [revealed, setRevealed] = useState(false);
+export function Field({
+  label,
+  secureTextEntry,
+  revealed: revealedProp,
+  onToggleReveal,
+  revealBusy,
+  style,
+  ...props
+}: {
+  label: string;
+  revealed?: boolean;
+  onToggleReveal?: (nextOpen: boolean) => void | Promise<void>;
+  revealBusy?: boolean;
+} & TextInputProps) {
+  const [internalRevealed, setInternalRevealed] = useState(false);
+  const controlled = revealedProp !== undefined && onToggleReveal !== undefined;
+  const open = controlled ? revealedProp : internalRevealed;
+  const handleToggle = () => {
+    if (revealBusy) return;
+    if (controlled) {
+      void onToggleReveal(!revealedProp);
+    } else {
+      setInternalRevealed((v) => !v);
+    }
+  };
   return (
     <View style={{ gap: 6 }}>
       <Text style={form.label}>{label}</Text>
@@ -49,19 +72,20 @@ export function Field({ label, secureTextEntry, style, ...props }: { label: stri
           placeholderTextColor="#8A93A8"
           autoCorrect={false}
           {...props}
-          secureTextEntry={!!secureTextEntry && !revealed}
+          secureTextEntry={!!secureTextEntry && !open}
           style={[form.input, secureTextEntry && { paddingRight: 48 }, style]}
         />
         {!!secureTextEntry && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={revealed ? `Hide ${label}` : `Show ${label}`}
-            accessibilityState={{ expanded: revealed }}
+            accessibilityLabel={open ? `Hide ${label}` : `Show ${label}`}
+            accessibilityState={{ expanded: open, busy: !!revealBusy }}
             hitSlop={8}
-            onPress={() => setRevealed((v) => !v)}
+            disabled={!!revealBusy}
+            onPress={handleToggle}
             style={fieldStyles.eyeBtn}
           >
-            <EyeIcon open={revealed} />
+            {revealBusy ? <ActivityIndicator size="small" color={colors.mute} /> : <EyeIcon open={open} />}
           </Pressable>
         )}
       </View>

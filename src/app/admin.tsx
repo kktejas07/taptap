@@ -410,6 +410,8 @@ function TapPanel() {
 /* Gateways: Razorpay/Stripe keys (superadmin only)                                                   */
 /* ------------------------------------------------------------------------------------------------ */
 
+const SECRET_MASK = '••••••••••••••••';
+
 function Gateways() {
   const { api } = useSession();
   const toast = useToast();
@@ -418,21 +420,104 @@ function Gateways() {
   const [rz, setRz] = useState({ key_id: '', key_secret: '', webhook_secret: '', pos_device_id: '', pos_store_id: '', pos_enabled: false });
   const [sp, setSp] = useState({ secret_key: '', webhook_secret: '' });
   const [al, setAl] = useState({ email_enabled: true, sms_enabled: true, whatsapp_enabled: true, push_enabled: true });
+  const [dirty, setDirty] = useState<Record<string, boolean>>({});
+  const [editing, setEditing] = useState<Record<string, boolean>>({});
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [revealBusy, setRevealBusy] = useState<Record<string, boolean>>({});
+
+  const applyStatus = useCallback((r: GatewayStatus) => {
+    setSt(r);
+    setRz({
+      key_id: r.razorpay.key_id ?? '',
+      key_secret: '',
+      webhook_secret: '',
+      pos_device_id: r.razorpay.pos_device_id ?? '',
+      pos_store_id: r.razorpay.pos_store_id ?? '',
+      pos_enabled: r.razorpay.pos_enabled,
+    });
+    setSp({ secret_key: '', webhook_secret: '' });
+    setAl({
+      email_enabled: r.alerts.email_enabled,
+      sms_enabled: r.alerts.sms_enabled,
+      whatsapp_enabled: r.alerts.whatsapp_enabled,
+      push_enabled: r.alerts.push_enabled,
+    });
+    setDirty({});
+    setEditing({});
+    setRevealed({});
+  }, []);
 
   useEffect(() => {
     let live = true;
-    api!.adminGateways().then((r) => { if (live) { setSt(r); setRz((v) => ({ ...v, pos_enabled: r.razorpay.pos_enabled })); setAl({ email_enabled: r.alerts.email_enabled, sms_enabled: r.alerts.sms_enabled, whatsapp_enabled: r.alerts.whatsapp_enabled, push_enabled: r.alerts.push_enabled }); } })
+    api!.adminGateways().then((r) => { if (live) applyStatus(r); })
       .catch((e: any) => { if (live) toast(e.message ?? 'Could not load gateways'); });
     return () => { live = false; };
-  }, [api, toast]);
+  }, [api, applyStatus, toast]);
+
+  function rawSecret(provider: 'razorpay' | 'stripe', field: 'key_secret' | 'webhook_secret' | 'secret_key') {
+    if (provider === 'razorpay') return field === 'key_secret' ? rz.key_secret : field === 'webhook_secret' ? rz.webhook_secret : '';
+    return field === 'secret_key' ? sp.secret_key : field === 'webhook_secret' ? sp.webhook_secret : '';
+  }
+
+  async function toggleSecret(
+    provider: 'razorpay' | 'stripe',
+    field: 'key_secret' | 'webhook_secret' | 'secret_key',
+    isSaved: boolean,
+    nextOpen: boolean,
+  ) {
+    const k = `${provider}.${field}`;
+    if (!nextOpen) {
+      setRevealed((v) => ({ ...v, [k]: false }));
+      return;
+    }
+    const current = rawSecret(provider, field);
+    // If the user already typed or previously fetched the value, reveal immediately.
+    if (current || !isSaved || dirty[k]) {
+      setRevealed((v) => ({ ...v, [k]: true }));
+      return;
+    }
+    setRevealBusy((v) => ({ ...v, [k]: true }));
+    try {
+      const { value } = await api!.adminRevealGatewaySecret(provider, field);
+      if (provider === 'razorpay') setRz((prev) => ({ ...prev, [field]: value }));
+      else setSp((prev) => ({ ...prev, [field]: value }));
+      setRevealed((v) => ({ ...v, [k]: true }));
+    } catch (e: any) {
+      toast(e.message ?? 'Could not reveal secret');
+    } finally {
+      setRevealBusy((v) => ({ ...v, [k]: false }));
+    }
+  }
+
+  function secretValue(provider: 'razorpay' | 'stripe', field: 'key_secret' | 'webhook_secret' | 'secret_key', isSaved: boolean) {
+    const k = `${provider}.${field}`;
+    const raw = rawSecret(provider, field);
+    if (raw) return raw;
+    if (isSaved && !dirty[k] && !editing[k] && !revealed[k]) return SECRET_MASK;
+    return '';
+  }
+
+  function secretPlaceholder(provider: 'razorpay' | 'stripe', field: 'key_secret' | 'webhook_secret' | 'secret_key', isSaved: boolean) {
+    const k = `${provider}.${field}`;
+    if (isSaved && editing[k]) return 'Enter new value (leave blank to keep)';
+    return isSaved ? 'Saved — click eye to view' : 'Not set';
+  }
 
   async function saveRazorpay(clear = false) {
     setBusy('razorpay');
     try {
-      const body: Record<string, unknown> = clear
-        ? { key_id: '', key_secret: '', webhook_secret: '', pos_device_id: '', pos_store_id: '' }
-        : { pos_enabled: rz.pos_enabled, ...Object.fromEntries(Object.entries(rz).filter(([k, v]) => k !== 'pos_enabled' && v)) };
-      setSt(await api!.adminSaveRazorpay(body)); setRz({ ...rz, key_id: '', key_secret: '', webhook_secret: '', pos_device_id: '', pos_store_id: '' });
+      let body: Record<string, unknown>;
+      if (clear) {
+        body = { key_id: '', key_secret: '', webhook_secret: '', pos_device_id: '', pos_store_id: '' };
+      } else {
+        body = { pos_enabled: rz.pos_enabled };
+        if (dirty['razorpay.key_id'] || (!st?.razorpay.key_id && rz.key_id)) body.key_id = rz.key_id;
+        if (dirty['razorpay.pos_device_id'] || (!st?.razorpay.pos_device_id && rz.pos_device_id)) body.pos_device_id = rz.pos_device_id;
+        if (dirty['razorpay.pos_store_id'] || (!st?.razorpay.pos_store_id && rz.pos_store_id)) body.pos_store_id = rz.pos_store_id;
+        if (dirty['razorpay.key_secret'] && rz.key_secret !== SECRET_MASK) body.key_secret = rz.key_secret;
+        if (dirty['razorpay.webhook_secret'] && rz.webhook_secret !== SECRET_MASK) body.webhook_secret = rz.webhook_secret;
+      }
+      applyStatus(await api!.adminSaveRazorpay(body));
       toast(clear ? 'Saved Razorpay keys cleared. Environment values apply again.' : 'Razorpay keys saved.', 'ok');
     } catch (e: any) { toast(e.message ?? 'Could not save Razorpay keys'); } finally { setBusy(''); }
   }
@@ -440,9 +525,15 @@ function Gateways() {
   async function saveStripe(clear = false) {
     setBusy('stripe');
     try {
-      const body: Record<string, unknown> = clear ? { secret_key: '', webhook_secret: '' }
-        : Object.fromEntries(Object.entries(sp).filter(([, v]) => v));
-      setSt(await api!.adminSaveStripe(body)); setSp({ secret_key: '', webhook_secret: '' });
+      let body: Record<string, unknown>;
+      if (clear) {
+        body = { secret_key: '', webhook_secret: '' };
+      } else {
+        body = {};
+        if (dirty['stripe.secret_key'] && sp.secret_key !== SECRET_MASK) body.secret_key = sp.secret_key;
+        if (dirty['stripe.webhook_secret'] && sp.webhook_secret !== SECRET_MASK) body.webhook_secret = sp.webhook_secret;
+      }
+      applyStatus(await api!.adminSaveStripe(body));
       toast(clear ? 'Saved Stripe keys cleared. Environment values apply again.' : 'Stripe keys saved.', 'ok');
     } catch (e: any) { toast(e.message ?? 'Could not save Stripe keys'); } finally { setBusy(''); }
   }
@@ -465,7 +556,7 @@ function Gateways() {
     <View style={gw.list}>
       <View style={gw.notice}>
         <Text style={gw.noticeText}>
-          Keys saved here are encrypted on the server and override environment variables. Saved secrets are never returned by the API — only a status and preview. Leave a field blank to keep the current value.
+          Keys saved here are encrypted on the server and override environment variables. Click the eye icon on any saved secret to reveal it (superadmin only).
         </Text>
       </View>
 
@@ -516,52 +607,67 @@ function Gateways() {
           </View>
 
           <View style={gw.fields}>
-            {st.razorpay.configured && (
-              <Text style={gw.savedHint}>
-                Saved & encrypted on the server. Fields stay blank so secrets are never re-exposed — leave any field blank to keep its saved value.
-              </Text>
-            )}
             <Field
               label="Key ID (rzp_test_… or rzp_live_…)"
               value={rz.key_id}
-              onChangeText={(v) => setRz({ ...rz, key_id: v.trim() })}
+              onChangeText={(v) => { setRz({ ...rz, key_id: v.trim() }); setDirty((d) => ({ ...d, 'razorpay.key_id': true })); }}
               autoCapitalize="none"
               autoCorrect={false}
-              placeholder={st.razorpay.key_id_preview ? `Saved (${st.razorpay.key_id_preview}) — leave blank to keep` : 'Leave blank to keep'}
+              placeholder="rzp_test_… or rzp_live_…"
             />
             <Field
               label="Key secret"
-              value={rz.key_secret}
-              onChangeText={(v) => setRz({ ...rz, key_secret: v.trim() })}
+              value={secretValue('razorpay', 'key_secret', st.razorpay.key_secret_set)}
+              onFocus={() => setEditing((e) => ({ ...e, 'razorpay.key_secret': true }))}
+              onBlur={() => { if (!dirty['razorpay.key_secret']) setEditing((e) => ({ ...e, 'razorpay.key_secret': false })); }}
+              onChangeText={(v) => {
+                const clean = v.trim();
+                if (clean === SECRET_MASK) return;
+                setRz({ ...rz, key_secret: clean });
+                setDirty((d) => ({ ...d, 'razorpay.key_secret': true }));
+              }}
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
-              placeholder={st.razorpay.key_secret_set ? '•••••••••••• (saved — leave blank to keep)' : 'Leave blank to keep'}
+              revealed={!!revealed['razorpay.key_secret']}
+              revealBusy={!!revealBusy['razorpay.key_secret']}
+              onToggleReveal={(next) => toggleSecret('razorpay', 'key_secret', st.razorpay.key_secret_set, next)}
+              placeholder={secretPlaceholder('razorpay', 'key_secret', st.razorpay.key_secret_set)}
             />
             <Field
               label="Webhook secret"
-              value={rz.webhook_secret}
-              onChangeText={(v) => setRz({ ...rz, webhook_secret: v.trim() })}
+              value={secretValue('razorpay', 'webhook_secret', st.razorpay.webhook_secret_set)}
+              onFocus={() => setEditing((e) => ({ ...e, 'razorpay.webhook_secret': true }))}
+              onBlur={() => { if (!dirty['razorpay.webhook_secret']) setEditing((e) => ({ ...e, 'razorpay.webhook_secret': false })); }}
+              onChangeText={(v) => {
+                const clean = v.trim();
+                if (clean === SECRET_MASK) return;
+                setRz({ ...rz, webhook_secret: clean });
+                setDirty((d) => ({ ...d, 'razorpay.webhook_secret': true }));
+              }}
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
-              placeholder={st.razorpay.webhook_secret_set ? '•••••••••••• (saved — leave blank to keep)' : 'Leave blank to keep'}
+              revealed={!!revealed['razorpay.webhook_secret']}
+              revealBusy={!!revealBusy['razorpay.webhook_secret']}
+              onToggleReveal={(next) => toggleSecret('razorpay', 'webhook_secret', st.razorpay.webhook_secret_set, next)}
+              placeholder={secretPlaceholder('razorpay', 'webhook_secret', st.razorpay.webhook_secret_set)}
             />
             <Field
               label="POS device ID (optional; per-shop device wins)"
               value={rz.pos_device_id}
-              onChangeText={(v) => setRz({ ...rz, pos_device_id: v.trim() })}
+              onChangeText={(v) => { setRz({ ...rz, pos_device_id: v.trim() }); setDirty((d) => ({ ...d, 'razorpay.pos_device_id': true })); }}
               autoCapitalize="none"
               autoCorrect={false}
-              placeholder={st.razorpay.pos_device_set ? 'Saved — leave blank to keep' : 'Only if you have a Razorpay POS device'}
+              placeholder="Only if you have a Razorpay POS device"
             />
             <Field
               label="POS store ID (optional)"
               value={rz.pos_store_id}
-              onChangeText={(v) => setRz({ ...rz, pos_store_id: v.trim() })}
+              onChangeText={(v) => { setRz({ ...rz, pos_store_id: v.trim() }); setDirty((d) => ({ ...d, 'razorpay.pos_store_id': true })); }}
               autoCapitalize="none"
               autoCorrect={false}
-              placeholder={st.razorpay.pos_store_set ? 'Saved — leave blank to keep' : 'Only for Razorpay POS Wireless/Wired'}
+              placeholder="Only for Razorpay POS Wireless/Wired"
             />
           </View>
 
@@ -602,28 +708,43 @@ function Gateways() {
           </View>
 
           <View style={gw.fields}>
-            {st.stripe.configured && (
-              <Text style={gw.savedHint}>
-                Saved & encrypted on the server. Fields stay blank so secrets are never re-exposed — leave any field blank to keep its saved value.
-              </Text>
-            )}
             <Field
               label="Secret key (sk_test_… or sk_live_…)"
-              value={sp.secret_key}
-              onChangeText={(v) => setSp({ ...sp, secret_key: v.trim() })}
+              value={secretValue('stripe', 'secret_key', !!st.stripe.secret_preview)}
+              onFocus={() => setEditing((e) => ({ ...e, 'stripe.secret_key': true }))}
+              onBlur={() => { if (!dirty['stripe.secret_key']) setEditing((e) => ({ ...e, 'stripe.secret_key': false })); }}
+              onChangeText={(v) => {
+                const clean = v.trim();
+                if (clean === SECRET_MASK) return;
+                setSp({ ...sp, secret_key: clean });
+                setDirty((d) => ({ ...d, 'stripe.secret_key': true }));
+              }}
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
-              placeholder={st.stripe.secret_preview ? `Saved (${st.stripe.secret_preview}) — leave blank to keep` : 'Leave blank to keep'}
+              revealed={!!revealed['stripe.secret_key']}
+              revealBusy={!!revealBusy['stripe.secret_key']}
+              onToggleReveal={(next) => toggleSecret('stripe', 'secret_key', !!st.stripe.secret_preview, next)}
+              placeholder={secretPlaceholder('stripe', 'secret_key', !!st.stripe.secret_preview)}
             />
             <Field
               label="Webhook secret (whsec_…)"
-              value={sp.webhook_secret}
-              onChangeText={(v) => setSp({ ...sp, webhook_secret: v.trim() })}
+              value={secretValue('stripe', 'webhook_secret', st.stripe.webhook_secret_set)}
+              onFocus={() => setEditing((e) => ({ ...e, 'stripe.webhook_secret': true }))}
+              onBlur={() => { if (!dirty['stripe.webhook_secret']) setEditing((e) => ({ ...e, 'stripe.webhook_secret': false })); }}
+              onChangeText={(v) => {
+                const clean = v.trim();
+                if (clean === SECRET_MASK) return;
+                setSp({ ...sp, webhook_secret: clean });
+                setDirty((d) => ({ ...d, 'stripe.webhook_secret': true }));
+              }}
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
-              placeholder={st.stripe.webhook_secret_set ? '•••••••••••• (saved — leave blank to keep)' : 'Leave blank to keep'}
+              revealed={!!revealed['stripe.webhook_secret']}
+              revealBusy={!!revealBusy['stripe.webhook_secret']}
+              onToggleReveal={(next) => toggleSecret('stripe', 'webhook_secret', st.stripe.webhook_secret_set, next)}
+              placeholder={secretPlaceholder('stripe', 'webhook_secret', st.stripe.webhook_secret_set)}
             />
           </View>
 
