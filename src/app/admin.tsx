@@ -516,11 +516,53 @@ function Gateways() {
           </View>
 
           <View style={gw.fields}>
-            <Field label="Key ID (rzp_test_… or rzp_live_…)" value={rz.key_id} onChangeText={(v) => setRz({ ...rz, key_id: v.trim() })} autoCapitalize="none" autoCorrect={false} placeholder="Leave blank to keep" />
-            <Field label="Key secret" value={rz.key_secret} onChangeText={(v) => setRz({ ...rz, key_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
-            <Field label="Webhook secret" value={rz.webhook_secret} onChangeText={(v) => setRz({ ...rz, webhook_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
-            <Field label="POS device ID (optional; per-shop device wins)" value={rz.pos_device_id} onChangeText={(v) => setRz({ ...rz, pos_device_id: v.trim() })} autoCapitalize="none" autoCorrect={false} placeholder="Only if you have a Razorpay POS device" />
-            <Field label="POS store ID (optional)" value={rz.pos_store_id} onChangeText={(v) => setRz({ ...rz, pos_store_id: v.trim() })} autoCapitalize="none" autoCorrect={false} placeholder="Only for Razorpay POS Wireless/Wired" />
+            {st.razorpay.configured && (
+              <Text style={gw.savedHint}>
+                Saved & encrypted on the server. Fields stay blank so secrets are never re-exposed — leave any field blank to keep its saved value.
+              </Text>
+            )}
+            <Field
+              label="Key ID (rzp_test_… or rzp_live_…)"
+              value={rz.key_id}
+              onChangeText={(v) => setRz({ ...rz, key_id: v.trim() })}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={st.razorpay.key_id_preview ? `Saved (${st.razorpay.key_id_preview}) — leave blank to keep` : 'Leave blank to keep'}
+            />
+            <Field
+              label="Key secret"
+              value={rz.key_secret}
+              onChangeText={(v) => setRz({ ...rz, key_secret: v.trim() })}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              placeholder={st.razorpay.key_secret_set ? '•••••••••••• (saved — leave blank to keep)' : 'Leave blank to keep'}
+            />
+            <Field
+              label="Webhook secret"
+              value={rz.webhook_secret}
+              onChangeText={(v) => setRz({ ...rz, webhook_secret: v.trim() })}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              placeholder={st.razorpay.webhook_secret_set ? '•••••••••••• (saved — leave blank to keep)' : 'Leave blank to keep'}
+            />
+            <Field
+              label="POS device ID (optional; per-shop device wins)"
+              value={rz.pos_device_id}
+              onChangeText={(v) => setRz({ ...rz, pos_device_id: v.trim() })}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={st.razorpay.pos_device_set ? 'Saved — leave blank to keep' : 'Only if you have a Razorpay POS device'}
+            />
+            <Field
+              label="POS store ID (optional)"
+              value={rz.pos_store_id}
+              onChangeText={(v) => setRz({ ...rz, pos_store_id: v.trim() })}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={st.razorpay.pos_store_set ? 'Saved — leave blank to keep' : 'Only for Razorpay POS Wireless/Wired'}
+            />
           </View>
 
           <View style={gw.toggleWrap}>
@@ -560,8 +602,29 @@ function Gateways() {
           </View>
 
           <View style={gw.fields}>
-            <Field label="Secret key (sk_test_… or sk_live_…)" value={sp.secret_key} onChangeText={(v) => setSp({ ...sp, secret_key: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
-            <Field label="Webhook secret (whsec_…)" value={sp.webhook_secret} onChangeText={(v) => setSp({ ...sp, webhook_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
+            {st.stripe.configured && (
+              <Text style={gw.savedHint}>
+                Saved & encrypted on the server. Fields stay blank so secrets are never re-exposed — leave any field blank to keep its saved value.
+              </Text>
+            )}
+            <Field
+              label="Secret key (sk_test_… or sk_live_…)"
+              value={sp.secret_key}
+              onChangeText={(v) => setSp({ ...sp, secret_key: v.trim() })}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              placeholder={st.stripe.secret_preview ? `Saved (${st.stripe.secret_preview}) — leave blank to keep` : 'Leave blank to keep'}
+            />
+            <Field
+              label="Webhook secret (whsec_…)"
+              value={sp.webhook_secret}
+              onChangeText={(v) => setSp({ ...sp, webhook_secret: v.trim() })}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              placeholder={st.stripe.webhook_secret_set ? '•••••••••••• (saved — leave blank to keep)' : 'Leave blank to keep'}
+            />
           </View>
 
           <View style={gw.actions}>
@@ -697,6 +760,7 @@ const gw = StyleSheet.create({
   statusLabel: { color: colors.mute, fontSize: 13, fontWeight: '600' },
   statusVal: { color: colors.ink, fontSize: 13, fontWeight: '700', flexShrink: 1, textAlign: 'right' },
   fields: { gap: 12 },
+  savedHint: { color: colors.ok, fontSize: 13, fontWeight: '600', lineHeight: 18 },
   toggleWrap: { borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line },
   actions: { gap: 10 },
 });
