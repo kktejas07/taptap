@@ -197,23 +197,28 @@ function PaymentScreen({ id }: { id: string }) {
       {action?.type === 'collect_tap' && (
         <View style={s.center}>
           <Rings />
-          <Text style={s.tapTitle}>Tap your card or phone</Text>
-          <Text style={s.light}>Hold it near the back of this phone. Contactless cards and phone wallets work.</Text>
-          {p.provider === 'mock'
-            ? <>
-                <Text style={{ color: '#FFD479', fontWeight: '700', textAlign: 'center' }}>Test mode: no real card is read.</Text>
-                <Button title="Simulate the customer's tap" onPress={simulateTap} style={{ backgroundColor: '#fff', alignSelf: 'stretch' }} textColor={colors.ink} />
-              </>
-            : tap.available
-              ? <Button title="Try the tap again" kind="ghost" onDark onPress={startTap} />
-              : <Text style={s.light}>Card tap needs the full app build, not Expo Go.</Text>}
+          <Text style={s.tapTitle}>{p.provider === 'mock' ? 'Test card tap' : tap.available ? 'Tap your card or phone' : 'Card tap unavailable here'}</Text>
+          {p.provider === 'mock' ? (
+            <>
+              <Text style={s.light}>The server is in test mode (mock), so no real card or NFC tag is read here.</Text>
+              <Text style={{ color: '#FFD479', fontWeight: '700', textAlign: 'center' }}>Switch TAPPAY_PROVIDER_MODE=live on the server to charge via Razorpay or Stripe.</Text>
+              <Button title="Simulate the customer's tap" onPress={simulateTap} style={{ backgroundColor: '#fff', alignSelf: 'stretch' }} textColor={colors.ink} />
+            </>
+          ) : tap.available ? (
+            <>
+              <Text style={s.light}>Hold it near the back of this phone. Contactless cards and phone wallets work.</Text>
+              <Button title="Try the tap again" kind="ghost" onDark onPress={startTap} />
+            </>
+          ) : (
+            <Text style={s.light}>Phone NFC card tap needs the native app build (not Chrome or Expo Go).</Text>
+          )}
         </View>
       )}
 
       <View style={{ gap: 10 }}>
         {(action?.type === 'collect_tap' || action?.type === 'await_customer' || action?.type === 'show_pos_tap') && (
           <PayAlternatives amountMinor={p.amount_minor} from={action.type === 'await_customer' ? 'taptap' : 'card_tap'} cancelId={p.id}
-            showQr={action.type === 'collect_tap' ? (!!note || (p.provider !== 'mock' && !tap.available)) : action?.type === 'show_pos_tap'}
+            showQr={action.type === 'collect_tap' ? (p.currency === 'INR' || !!note || (p.provider !== 'mock' && !tap.available)) : action?.type === 'show_pos_tap'}
             onCreated={(nid) => router.replace({ pathname: '/pay/[id]', params: { id: nid } })} />
         )}
         {!!note && <Text style={[s.light, { fontWeight: '700' }]}>{note}</Text>}

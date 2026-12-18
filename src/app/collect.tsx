@@ -55,9 +55,23 @@ export default function Collect() {
 
       <View style={{ gap: 10 }}>
         {cardOff
-          ? <Text style={s.warn}>Card tap is not set up on this phone yet.</Text>
+          ? <Text style={s.warn}>
+              {config.country === 'IN'
+                ? 'Card tap in India needs a Razorpay POS machine (or a certified SoftPOS SDK). Use UPI / QR below.'
+                : 'Card tap is not set up on this phone yet.'}
+            </Text>
           : <Button title="No wallet: tap card or phone" onPress={() => start('card_tap')} busy={busy === 'card'} style={{ backgroundColor: '#fff' }} textColor={colors.ink} />}
-        {cardOff && config.country === 'IN' && <Button title="Pay by UPI / QR" onPress={() => start('upi_qr')} busy={busy === 'upi'} style={{ backgroundColor: '#fff' }} textColor={colors.ink} />}
+        {config.country === 'IN' && (
+          <Button
+            title="Pay by UPI / QR"
+            onPress={() => start('upi_qr')}
+            busy={busy === 'upi'}
+            kind={cardOff ? 'primary' : 'ghost'}
+            onDark={!cardOff}
+            style={cardOff ? { backgroundColor: '#fff' } : undefined}
+            textColor={cardOff ? colors.ink : undefined}
+          />
+        )}
         {!!error && <Text style={s.warn}>{error}</Text>}
         {needsPayout && <Button title="Add payout details" kind="ghost" onDark onPress={() => router.push('/onboarding/bank')} />}
         <Button title="Back" kind="ghost" onDark onPress={() => router.back()} />
