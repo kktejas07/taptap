@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import { ApiFailure, newIdempotencyKey, type Payment } from '../../lib/api';
 import { PayAlternatives } from '../../lib/PayAlternatives';
+import { PayCode } from '../../lib/PayCode';
 import { Rings } from '../../lib/Rings';
 import { LogoMark } from '../../lib/Logo';
 import { formatMinor } from '../../lib/money';
@@ -16,8 +17,14 @@ import { Button, colors } from '../../lib/ui';
 const FINAL = new Set(['captured', 'declined', 'cancelled', 'refunded', 'partially_refunded']);
 const PAID = new Set(['captured', 'refunded', 'partially_refunded']);
 
-export default function PaymentScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+export default function PayRoute() {
+  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const raw = Array.isArray(id) ? (id[0] ?? '') : (id ?? '');
+  if (/^\d{6}$/.test(raw)) return <PayCode code={raw} />;
+  return <PaymentScreen id={raw} />;
+}
+
+function PaymentScreen({ id }: { id: string }) {
   const { api, isOwner } = useSession();
   const [p, setP] = useState<Payment | null>(null);
   const [note, setNote] = useState('');

@@ -15,9 +15,11 @@ const PUBLIC = new Set(['', 'index', 'welcome', 'sign-in', 'code', 'join', 'setu
  *  (for example after a reload of a deep link). */
 function Gate({ children }: { children: React.ReactNode }) {
   const { ready, config } = useSession();
-  const first = (useSegments() as string[])[0] ?? '';
+  const segments = useSegments() as string[];
+  const first = segments[0] ?? '';
+  const isPublicPayCode = first === 'pay' && /^\d{6}$/.test(segments[1] ?? '');
   if (!ready) return null;
-  if (!config && !PUBLIC.has(first)) return <Redirect href="/" />;
+  if (!config && !PUBLIC.has(first) && !isPublicPayCode) return <Redirect href="/" />;
   return <>{children}</>;
 }
 

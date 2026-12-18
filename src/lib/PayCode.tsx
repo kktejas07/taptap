@@ -1,14 +1,13 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Logo } from '../../lib/Logo';
-import { Button, colors } from '../../lib/ui';
+import { Logo } from './Logo';
+import { Button, colors } from './ui';
 
 /** Public page a phone camera opens from a customer's QR: https://<app>/pay/123456.
  *  It only shows the code so the shop can type or scan it. Nothing is charged from this page. */
-export default function PayCode() {
-  const { code } = useLocalSearchParams<{ code?: string }>();
+export function PayCode({ code }: { code: string }) {
   const value = (code ?? '').replace(/\D/g, '').slice(0, 6);
   const valid = value.length === 6;
   const [copied, setCopied] = useState(false);
