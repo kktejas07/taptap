@@ -2,14 +2,14 @@ import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { useToast } from '../lib/toast';
-import type { AdminKyc, AdminOverview, AdminPayment, AdminShop, TapCase } from '../lib/api';
+import type { AdminKyc, AdminOverview, AdminPayment, AdminShop, GatewayStatus, TapCase } from '../lib/api';
 import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
-import { Button, Field, colors, form } from '../lib/ui';
+import { Button, Field, Toggle, colors, form } from '../lib/ui';
 
 /** Admin dashboard: every shop, ID check, payment and Tap case in one place.
  *  Only emails in TAPPAY_ADMIN_EMAILS can open it. Nothing here is visible to shops. */
-type Tab = 'overview' | 'shops' | 'kyc' | 'payments' | 'tap';
+type Tab = 'overview' | 'shops' | 'kyc' | 'payments' | 'tap' | 'gateways';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
@@ -17,6 +17,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'kyc', label: 'ID checks' },
   { id: 'payments', label: 'Payments' },
   { id: 'tap', label: 'Tap cases' },
+  { id: 'gateways', label: 'Gateways' },
 ];
 
 export default function Admin() {
@@ -54,6 +55,7 @@ export default function Admin() {
       {tab === 'kyc' && <Kyc />}
       {tab === 'payments' && <Payments />}
       {tab === 'tap' && <TapPanel />}
+      {tab === 'gateways' && <Gateways />}
     </ScrollView>
   );
 }
@@ -400,6 +402,102 @@ function TapPanel() {
           </View>
         ))}
       </View>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------------ */
+/* Gateways: Razorpay/Stripe keys (superadmin only)                                                   */
+/* ------------------------------------------------------------------------------------------------ */
+
+function Gateways() {
+  const { api } = useSession();
+  const toast = useToast();
+  const [st, setSt] = useState<GatewayStatus | null>(null);
+  const [busy, setBusy] = useState('');
+  const [rz, setRz] = useState({ key_id: '', key_secret: '', webhook_secret: '', pos_device_id: '', pos_store_id: '', pos_enabled: false });
+  const [sp, setSp] = useState({ secret_key: '', webhook_secret: '' });
+  const [al, setAl] = useState({ email_enabled: true, sms_enabled: true, whatsapp_enabled: true, push_enabled: true });
+
+  useEffect(() => {
+    let live = true;
+    api!.adminGateways().then((r) => { if (live) { setSt(r); setRz((v) => ({ ...v, pos_enabled: r.razorpay.pos_enabled })); setAl({ email_enabled: r.alerts.email_enabled, sms_enabled: r.alerts.sms_enabled, whatsapp_enabled: r.alerts.whatsapp_enabled, push_enabled: r.alerts.push_enabled }); } })
+      .catch((e: any) => { if (live) toast(e.message ?? 'Could not load gateways'); });
+    return () => { live = false; };
+  }, [api, toast]);
+
+  async function saveRazorpay(clear = false) {
+    setBusy('razorpay');
+    try {
+      const body: Record<string, unknown> = clear
+        ? { key_id: '', key_secret: '', webhook_secret: '', pos_device_id: '', pos_store_id: '' }
+        : { pos_enabled: rz.pos_enabled, ...Object.fromEntries(Object.entries(rz).filter(([k, v]) => k !== 'pos_enabled' && v)) };
+      setSt(await api!.adminSaveRazorpay(body)); setRz({ ...rz, key_id: '', key_secret: '', webhook_secret: '', pos_device_id: '', pos_store_id: '' });
+      toast(clear ? 'Saved Razorpay keys cleared. Environment values apply again.' : 'Razorpay keys saved.', 'ok');
+    } catch (e: any) { toast(e.message ?? 'Could not save Razorpay keys'); } finally { setBusy(''); }
+  }
+
+  async function saveStripe(clear = false) {
+    setBusy('stripe');
+    try {
+      const body: Record<string, unknown> = clear ? { secret_key: '', webhook_secret: '' }
+        : Object.fromEntries(Object.entries(sp).filter(([, v]) => v));
+      setSt(await api!.adminSaveStripe(body)); setSp({ secret_key: '', webhook_secret: '' });
+      toast(clear ? 'Saved Stripe keys cleared. Environment values apply again.' : 'Stripe keys saved.', 'ok');
+    } catch (e: any) { toast(e.message ?? 'Could not save Stripe keys'); } finally { setBusy(''); }
+  }
+
+  async function saveAlerts() {
+    setBusy('alerts');
+    try {
+      const r = await api!.adminSaveAlerts({ ...al });
+      setSt(r); setAl({ email_enabled: r.alerts.email_enabled, sms_enabled: r.alerts.sms_enabled, whatsapp_enabled: r.alerts.whatsapp_enabled, push_enabled: r.alerts.push_enabled });
+      toast('Alert channel switches saved.', 'ok');
+    } catch (e: any) { toast(e.message ?? 'Could not save alert switches'); } finally { setBusy(''); }
+  }
+
+  if (!st) return <Text style={form.mute}>Loading gateway status…</Text>;
+  const src = (s: string) => s === 'settings' ? 'saved here' : s === 'environment' ? 'server environment' : 'not set';
+  return (
+    <>
+      <Text style={form.mute}>Keys saved here are encrypted on the server and win over environment variables. They are never shown again — only a preview. Leave a field blank to keep the current value.</Text>
+      {!st.encryption_ready && <Text style={form.err}>Saving is off: set TAPPAY_SETTINGS_ENCRYPTION_KEY on the server (see README), or keep using environment variables.</Text>}
+
+      <Section title={`Razorpay — ${st.razorpay.configured ? 'connected' : 'not connected'}`}>
+        <View style={form.card}>
+          <Text style={form.mute}>Key ID: {st.razorpay.key_id_preview || '—'} ({src(st.razorpay.key_id_source)}) · Secret: {st.razorpay.key_secret_set ? 'set' : 'not set'} · Webhook secret: {st.razorpay.webhook_secret_set ? 'set' : 'not set'}</Text>
+          <Text style={form.mute}>POS card tap: {st.razorpay.pos_enabled ? 'on' : 'off'} · Device: {st.razorpay.pos_device_set ? 'set' : 'not set'} · Store: {st.razorpay.pos_store_set ? 'set' : 'not set'}</Text>
+          <Field label="Key ID (rzp_test_… or rzp_live_…)" value={rz.key_id} onChangeText={(v) => setRz({ ...rz, key_id: v.trim() })} autoCapitalize="none" autoCorrect={false} placeholder="Leave blank to keep" />
+          <Field label="Key secret" value={rz.key_secret} onChangeText={(v) => setRz({ ...rz, key_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
+          <Field label="Webhook secret" value={rz.webhook_secret} onChangeText={(v) => setRz({ ...rz, webhook_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
+          <Field label="POS device ID (optional; per-shop device wins)" value={rz.pos_device_id} onChangeText={(v) => setRz({ ...rz, pos_device_id: v.trim() })} autoCapitalize="none" autoCorrect={false} />
+          <Field label="POS store ID (optional)" value={rz.pos_store_id} onChangeText={(v) => setRz({ ...rz, pos_store_id: v.trim() })} autoCapitalize="none" autoCorrect={false} />
+          <Toggle title="Razorpay POS card tap (India)" sub="Customer taps on the POS device" value={rz.pos_enabled} onChange={(v) => setRz({ ...rz, pos_enabled: v })} />
+          <Button title="Save Razorpay" onPress={() => saveRazorpay()} busy={busy === 'razorpay'} disabled={!st.encryption_ready} />
+          <Button title="Clear saved Razorpay keys" kind="ghost" onPress={() => saveRazorpay(true)} busy={busy === 'razorpay'} disabled={!st.encryption_ready} />
+        </View>
+      </Section>
+
+      <Section title={`Stripe — ${st.stripe.configured ? 'connected' : 'not connected'}`}>
+        <View style={form.card}>
+          <Text style={form.mute}>Secret key: {st.stripe.secret_preview || '—'} ({src(st.stripe.secret_source)}) · Webhook secret: {st.stripe.webhook_secret_set ? 'set' : 'not set'}</Text>
+          <Field label="Secret key (sk_test_… or sk_live_…)" value={sp.secret_key} onChangeText={(v) => setSp({ ...sp, secret_key: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
+          <Field label="Webhook secret (whsec_…)" value={sp.webhook_secret} onChangeText={(v) => setSp({ ...sp, webhook_secret: v.trim() })} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Leave blank to keep" />
+          <Button title="Save Stripe" onPress={() => saveStripe()} busy={busy === 'stripe'} disabled={!st.encryption_ready} />
+          <Button title="Clear saved Stripe keys" kind="ghost" onPress={() => saveStripe(true)} busy={busy === 'stripe'} disabled={!st.encryption_ready} />
+        </View>
+      </Section>
+
+      <Section title="Payment alerts">
+        <View style={form.card}>
+          <Text style={form.mute}>For payment success, failure, approval requests, refunds and payout releases. A channel also needs its gateway configured on the server (email: Postal; SMS/WhatsApp: see README) — owners keep their own preferences on top of these switches. Sign-in codes and on-demand receipts are not affected.</Text>
+          <Toggle title={`Email alerts ${st.alerts.email_configured ? '' : '(mail server not configured)'}`} sub="Payment received, declined, refunds, releases" value={al.email_enabled} onChange={(v) => setAl({ ...al, email_enabled: v })} />
+          <Toggle title={`SMS alerts ${st.alerts.sms_configured ? '' : '(SMS gateway not configured)'}`} sub="To the owner's verified phone number" value={al.sms_enabled} onChange={(v) => setAl({ ...al, sms_enabled: v })} />
+          <Toggle title={`WhatsApp alerts ${st.alerts.whatsapp_configured ? '' : '(WhatsApp gateway not configured)'}`} sub="To the owner's verified phone number" value={al.whatsapp_enabled} onChange={(v) => setAl({ ...al, whatsapp_enabled: v })} />
+          <Toggle title="Push alerts" sub="Expo push to shop and customer phones" value={al.push_enabled} onChange={(v) => setAl({ ...al, push_enabled: v })} last />
+          <Button title="Save alert switches" onPress={saveAlerts} busy={busy === 'alerts'} disabled={!st.encryption_ready} />
+        </View>
+      </Section>
     </>
   );
 }

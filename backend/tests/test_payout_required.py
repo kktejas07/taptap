@@ -43,3 +43,18 @@ def test_health_says_when_payments_are_only_practice(client, monkeypatch):
     assert client.get("/health").json()["test_mode"] is True
     monkeypatch.setattr(get_settings(), "provider_mode", "live")
     assert client.get("/health").json()["test_mode"] is False
+
+
+def test_health_reports_gateway_configuration_without_secrets(client, monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "stripe_secret_key", "sk_live_should_not_leak")
+    monkeypatch.setattr(s, "stripe_webhook_secret", "whsec_should_not_leak")
+    monkeypatch.setattr(s, "razorpay_key_id", "rzp_live_should_not_leak")
+    monkeypatch.setattr(s, "razorpay_key_secret", "rzpsecret_should_not_leak")
+    monkeypatch.setattr(s, "razorpay_webhook_secret", "rzpwhsec_should_not_leak")
+    monkeypatch.setattr(s, "razorpay_pos_enabled", True)
+    r = client.get("/health")
+    body = r.json()
+    assert body["stripe_configured"] is True and body["razorpay_configured"] is True
+    assert body["razorpay_pos_enabled"] is True
+    assert "should_not_leak" not in r.text

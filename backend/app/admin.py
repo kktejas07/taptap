@@ -169,6 +169,115 @@ def set_status(merchant_id: str, body: StatusIn, _: User = Depends(require_admin
     return {"id": m.id, "status": m.status or "active"}
 
 
+# ---- Gateways (Razorpay/Stripe keys from the superadmin screen) --------------------------------
+# Values saved here are Fernet-encrypted in the database and win over environment variables; the API only
+# ever returns masked previews and the source of each value. Without TAPPAY_SETTINGS_ENCRYPTION_KEY the
+# screen is read-only and keys stay environment-only.
+
+def _gateway_status() -> dict:
+    from . import gateway_settings as gw
+
+    eff = gw.effective()
+
+    def src(key: str) -> str:
+        return "settings" if eff[key + ":source"] == "settings" else ("environment" if eff[key] else "not set")
+
+    s = get_settings()
+    return {
+        "encryption_ready": gw.encryption_ready(),
+        "alerts": {
+            "email_enabled": bool(eff["email_alerts_enabled"]),
+            "email_configured": bool(s.postal_url and s.postal_api_key and s.postal_from),
+            "sms_enabled": bool(eff["sms_alerts_enabled"]),
+            "sms_configured": bool(s.sms_url and s.sms_api_key and s.sms_from),
+            "whatsapp_enabled": bool(eff["whatsapp_alerts_enabled"]),
+            "whatsapp_configured": bool(s.whatsapp_url and s.whatsapp_api_key and s.whatsapp_from),
+            "push_enabled": bool(eff["push_alerts_enabled"] and s.push_enabled),
+        },
+        "razorpay": {
+            "configured": bool(eff["razorpay_key_id"] and eff["razorpay_key_secret"] and eff["razorpay_webhook_secret"]),
+            "key_id_preview": gw.preview(eff["razorpay_key_id"]), "key_id_source": src("razorpay_key_id"),
+            "key_secret_set": bool(eff["razorpay_key_secret"]), "webhook_secret_set": bool(eff["razorpay_webhook_secret"]),
+            "pos_enabled": bool(eff["razorpay_pos_enabled"]), "pos_device_set": bool(eff["razorpay_pos_device_id"]),
+            "pos_store_set": bool(eff["razorpay_pos_store_id"]),
+        },
+        "stripe": {
+            "configured": bool(eff["stripe_secret_key"] and eff["stripe_webhook_secret"]),
+            "secret_preview": gw.preview(eff["stripe_secret_key"]), "secret_source": src("stripe_secret_key"),
+            "webhook_secret_set": bool(eff["stripe_webhook_secret"]),
+        },
+    }
+
+
+@router.get("/gateways")
+def gateways(_: User = Depends(require_admin)):
+    return _gateway_status()
+
+
+class RazorpayIn(BaseModel):
+    key_id: str | None = Field(default=None, pattern=r"^(rzp_(test|live)_[A-Za-z0-9]+)?$")
+    key_secret: str | None = Field(default=None, max_length=200)
+    webhook_secret: str | None = Field(default=None, max_length=200)
+    pos_enabled: bool | None = None
+    pos_device_id: str | None = Field(default=None, max_length=80)
+    pos_store_id: str | None = Field(default=None, max_length=80)
+
+
+class StripeIn(BaseModel):
+    secret_key: str | None = Field(default=None, pattern=r"^(sk_(test|live)_[A-Za-z0-9]+)?$")
+    webhook_secret: str | None = Field(default=None, max_length=200)
+
+
+def _save_gateways(values: dict, admin: User, db: Session, names: tuple[str, ...]) -> dict:
+    from . import gateway_settings as gw
+    from .providers import registry
+
+    if not gw.encryption_ready():
+        raise ApiError(503, "settings_encryption_not_configured",
+                       "Set TAPPAY_SETTINGS_ENCRYPTION_KEY on the server first (see README), or set these keys as environment variables")
+    gw.save(db, values, admin.email)
+    db.commit()
+    for name in names:  # next payment rebuilds the adapter with the new keys
+        registry._adapters.pop(name, None)
+    return _gateway_status()
+
+
+@router.put("/gateways/razorpay")
+def save_razorpay(body: RazorpayIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Save Razorpay keys/POS settings. Empty strings clear the saved value (environment applies again).
+    Omitted fields are left unchanged. Secrets are never echoed back."""
+    names = {"key_id": "razorpay_key_id", "key_secret": "razorpay_key_secret", "webhook_secret": "razorpay_webhook_secret",
+             "pos_enabled": "razorpay_pos_enabled", "pos_device_id": "razorpay_pos_device_id", "pos_store_id": "razorpay_pos_store_id"}
+    values = {names[k]: v for k, v in body.model_dump(exclude_unset=True).items()}
+    if "razorpay_pos_enabled" in values:  # an explicit off must win over a true environment value
+        values["razorpay_pos_enabled"] = "true" if values["razorpay_pos_enabled"] else "false"
+    return _save_gateways(values, admin, db, ("razorpay",))
+
+
+@router.put("/gateways/stripe")
+def save_stripe(body: StripeIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    names = {"secret_key": "stripe_secret_key", "webhook_secret": "stripe_webhook_secret"}
+    values = {names[k]: v for k, v in body.model_dump(exclude_unset=True).items()}
+    return _save_gateways(values, admin, db, ("stripe",))
+
+
+class AlertsIn(BaseModel):
+    email_enabled: bool | None = None
+    sms_enabled: bool | None = None
+    whatsapp_enabled: bool | None = None
+    push_enabled: bool | None = None
+
+
+@router.put("/gateways/alerts")
+def save_alerts(body: AlertsIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Superadmin switches for payment-alert channels. Off stops that channel's payment alerts platform-wide
+    (sign-in codes, receipts and daily summaries are unaffected). Takes effect on the next alert."""
+    names = {"email_enabled": "email_alerts_enabled", "sms_enabled": "sms_alerts_enabled",
+             "whatsapp_enabled": "whatsapp_alerts_enabled", "push_enabled": "push_alerts_enabled"}
+    values = {names[k]: ("true" if v else "false") for k, v in body.model_dump(exclude_unset=True).items()}
+    return _save_gateways(values, admin, db, ())
+
+
 # ---- Tap, the audit agent ----------------------------------------------------------------------
 @router.get("/tap/cases")
 def tap_cases(status: str = Query("pending_human", pattern="^(pending_human|approved|rejected|superseded|all)$"),

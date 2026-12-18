@@ -98,12 +98,12 @@ or Expo Go.
 npx eas-cli@latest build --platform android
 ```
 
-Card tap needs a native build (not Expo Go), a Stripe account with Terminal, and an NFC phone.
+Card tap on the phone (Stripe) needs a native dev build (not Expo Go), a Stripe account with Terminal, and an NFC phone — see "Demo accounts and manual tap testing" above for Android, iPhone and the India/Razorpay POS paths.
 The web build stores the device token in the browser's local storage; phones use the OS keystore.
 
 ## What has been verified
 
-- Backend: 53 automated tests, run on SQLite and on PostgreSQL 16.
+- Backend: 95 automated tests, run on SQLite and on PostgreSQL 16.
 - Web app, in a headless browser against the API in mock mode: sign in with an emailed code, shop and bank setup, a sale, refund, owner PIN, staff charge limit, a second phone joining with a code and being removed, notifications, profile, sales by day, help, terms, delete account, and the landing page.
 - App: TypeScript check, lint, Android and web bundles.
 
@@ -111,12 +111,14 @@ Not verified: real Razorpay, PhonePe, Stripe or Postal calls (tested against moc
 
 ## Before taking real money
 
-Add database migrations (Alembic), rate limiting, backups, and sandbox tests for each provider.
+Follow the "Going live: real payments" checklist below (env, webhook subscriptions, one test-mode tap per gateway). Add database migrations (Alembic), rate limiting, and backups before scale.
 Not built yet: bank verification and payouts (these go through the payment provider's onboarding; only the last 4 digits of the account are kept).
 
 ## Alerts, app lock, languages, GST (new)
 
-- **Push alerts** ("₹1,250 received", declined, and the customer's approval request) go through Expo's push service. To receive them on a phone you need a real build with a push key: run `eas init` (adds the project id to `app.json`), then `eas credentials` and add a Firebase (FCM) key for Android, and an Apple push key for iPhone. Alerts do nothing in the web build or Expo Go. Turn them off server-wide with `TAPPAY_PUSH_ENABLED=false`.
+- **Push alerts** ("₹1,250 received", declined, needs-a-check, and the customer's approval request) go through Expo's push service. To receive them on a phone you need a real build with a push key: run `eas init` (adds the project id to `app.json`), then `eas credentials` and add a Firebase (FCM) key for Android, and an Apple push key for iPhone. Alerts do nothing in the web build or Expo Go. Turn them off server-wide with `TAPPAY_PUSH_ENABLED=false` or the Gateways screen (below).
+- **Email, SMS and WhatsApp payment alerts**: the same events (received, declined, needs a check, approval requested, refund completed/failed, and Route transfers released/failed to the shop's payout account) also go to the shop owner by email, and to their verified phone number by SMS and WhatsApp when those gateways are configured. Email uses Postal (`TAPPAY_POSTAL_*`, also used for sign-in codes and receipts). SMS/WhatsApp use a generic HTTPS gateway each — `POST {"to","from","text"}` with `Authorization: Bearer <key>` to `TAPPAY_SMS_URL`/`TAPPAY_WHATSAPP_URL` with `TAPPAY_SMS_*`/`TAPPAY_WHATSAPP_*` keys and sender — point them at your provider or a small bridge service; template approval for WhatsApp lives on your provider side. Owners can turn individual events off under Notifications; alerts never block a payment. Developer webhooks (`payment.*`, `refund.*`) fire alongside all of these.
+- **Superadmin Gateways screen** (Admin dashboard → Gateways, emails in `TAPPAY_ADMIN_EMAILS` only): shows each gateway's status (configured or not, test/live preview, source) and can save Razorpay/Stripe keys and POS settings without a redeploy. Saved values are Fernet-encrypted in the database and win over environment variables; empty clears back to the environment. It needs `TAPPAY_SETTINGS_ENCRYPTION_KEY` (generate with `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`); without it the screen is read-only. The same screen switches the email/SMS/WhatsApp/push alert channels on or off platform-wide (sign-in codes, receipts and daily summaries are unaffected).
 - **App lock**: Settings, Security. Asks for fingerprint, face or the phone's screen lock when the owner opens the app and after 30 seconds in the background. Staff and customer phones are not locked. Phone app only.
 - **Languages**: English, Hindi, Telugu and Arabic (right-to-left). Settings, Language. The main screens are translated; the rest are still English. The translations were drafted by Claude and need a native speaker's review before launch. On a phone, switching to or from Arabic changes the layout direction after the app is closed and reopened.
 - **GST and accounting**: Settings, GST and accounting. Add the shop's GSTIN and the GST rate included in prices; paid receipts then get a printable tax invoice (CGST and SGST split, counter sale in one state). Sales export gives a CSV of payments for the accountant. Not tax advice.
@@ -152,8 +154,49 @@ Open model instead of Claude: set `TAPPAY_TAP_LLM_ENABLED=true`, `TAPPAY_TAP_LLM
 
 - `TAPPAY_PROVIDER_MODE=mock` (the default) makes every payment practice only: a customer approving in the wallet just flips a status, and **no real money moves**. `/health` reports `test_mode`, and the app shows a "Test mode" note while it is on. Live payments need `TAPPAY_PROVIDER_MODE=live` plus provider keys.
 - A shop cannot take any payment until it has a UPI ID or bank account (`payout_required`), and a rejected payout pauses payments until corrected (`payout_rejected`). Turn off only for development with `TAPPAY_REQUIRE_PAYOUT=false`.
-- The charge screen leads with "Tap card or phone" (card or wallet tap). If that is unavailable (for example in India, where it needs a SoftPOS partner) or the card is declined, the app switches to UPI / QR. The Tap Tap customer-code wallet is under "More".
+- The charge screen leads with "Tap card or phone" (card or wallet tap). If that is unavailable or the card is declined, the app switches to UPI / QR. The Tap Tap customer-code wallet is under "More". In India, card tap runs on the shop's Razorpay POS device (see below); in Stripe Terminal countries it reads the card on the merchant's own phone.
 - Saving bank details only records them. Money reaches a shop through the payment provider's own linked account (`provider_account_id`: Razorpay Route or Stripe Connect), which is not set up automatically yet.
+
+## Card tap in India with Razorpay POS
+
+Razorpay has no public SDK that turns the merchant's own phone here into a card reader (its SoftPOS app is Razorpay's own, and the POS Android SDK — a native `.aar` — runs on a POS device). The documented integration is Razorpay POS Unified APIs (Wireless Push): our API creates an order, pushes `initiate_checkout` to the shop's POS device, the customer taps their contactless card or wallet **on that device**, and `payment.authorized`/`payment.captured` webhooks mark the Tap Tap payment captured. Cancelling closes the checkout on the device; refunds resolve the order to its Razorpay payment first. A declined tap is ignored (the customer can retry on the device while the checkout is open). The app shows a waiting screen meanwhile, with UPI / QR one tap away. On iPhone the same flow works — the tap is on the POS device, not the iPhone; Razorpay's iOS DigiPOS is for Apple Premium Resellers and still needs a PAX reader. True tap-on-iPhone needs a PSP with Apple's Tap to Pay entitlement in the merchant's country (the existing Stripe Terminal path covers Stripe's countries, not India).
+
+Setup: POS account + device running the Razorpay POS app, `device_id`/`store_id` from the Razorpay POS Integrations team (`pos-support@razorpay.com`), then `TAPPAY_RAZORPAY_POS_ENABLED=true` (the env device/store ids are fallbacks; a shop's own `pos_device_id` set via the merchant create/update API wins). Subscribe the Razorpay webhook (`/v1/providers/razorpay/webhook`) to `payment.authorized`, `payment.captured`, `refund.processed` and `refund.failed`. Minimum ₹1; above the RBI contactless limit the device asks for PIN/contact handling itself. Not verified against a real POS device yet: run one test-mode tap first.
+
+## Demo accounts and manual tap testing
+
+Create demo shops (India + US, payout details filled, 12-hour phone tokens printed) against a running API:
+
+```bash
+cd backend
+TAPPAY_PROVIDER_MODE=mock uvicorn app.main:app --port 3000   # mock: no keys, no real money
+python3 scripts/demo_accounts.py --url http://localhost:3000 --admin-token dev-admin-token
+# live placeholders to replace: --pos-device-id <Razorpay POS device> --stripe-location-id tml_...
+```
+
+Enter one shop at a time in the app's Connect screen (Server URL, Device token, Merchant ID, Country). Then charge:
+
+| Shop | Android phone | iPhone |
+| --- | --- | --- |
+| India (mock) | "Tap card or phone" → **Simulate the customer's tap**; UPI QR simulates the same way | Same — the app is identical, only the phone differs |
+| India (live Razorpay POS) | Amount appears on the POS device; customer taps their card **on the POS device** | Same waiting screen; tap is still on the POS device (iOS has no Razorpay phone reader) |
+| US (mock) | Simulate the tap, on web or phone | Simulate the tap |
+| US (live Stripe, test keys) | Dev build (not Expo Go): the SDK's **simulated reader** presents the card itself — no physical card needed. Success card `4242 4242 4242 4242`, Mastercard `5555 5555 5555 4444`, decline `4000 0000 0000 0002` | Same simulated reader in a dev build |
+| US (live Stripe, real card) | Tap to Pay on Android: eligible NFC Android phone (Android 13+, recent security patch, non-rooted), dev build, real `tml_...` location | Tap to Pay on iPhone: iPhone XS or later with a passcode. **First** request the Tap to Pay entitlement for this bundle id in the Apple Developer portal (PSP: Stripe) — `app.json` already carries `com.apple.developer.proximity-reader.payment.acceptance`, and iOS builds will fail signing until Apple approves it. App Store review also requires Apple's "How to Tap" education overlay (native tweak, iOS 18+ API) before submission |
+
+Notes: Stripe test keys (`sk_test_`) automatically switch the SDK to the simulated reader; live keys tap for real. Physical Stripe test cards use amount endings `.00` (approve) / `.01` (decline). India has no Stripe Tap to Pay (not a supported country) and no Razorpay phone reader, so an Indian shop's real card tap is the POS device; the phone (Android or iPhone) only displays the bill. Razorpay test mode: `rzp_test_` keys plus a POS device in test mode (ask the POS team to turn test mode off on the device when going live).
+
+## Going live: real payments (no mock)
+
+Live mode is a server setting, not an app build: with `TAPPAY_PROVIDER_MODE=live` every charge goes to the real gateway, the mock simulate endpoint answers 404, and there is no practice mode. Do it in this order — test keys first, one real tap, then live keys.
+
+**1. Server environment** (e.g. in Dokploy, never in the repo): `TAPPAY_PROVIDER_MODE=live`, a long random `TAPPAY_ADMIN_TOKEN`, `TAPPAY_PUBLIC_BASE_URL=https://<your API>`, and **no** `TAPPAY_AUTH_DEV_CODES`. Then `GET /health` must show `"test_mode": false` and `"stripe_configured"/"razorpay_configured": true` for the gateways you use — it reports configuration only, never key values.
+
+**2. Stripe** (merchants in Stripe-supported countries only; India is not one — see the Razorpay path): create a Terminal location in the Stripe Dashboard and put its `tml_...` id on the merchant (`terminal_location_id` at creation, or `--stripe-location-id` in `demo_accounts.py`). Add a webhook endpoint `https://<API>/v1/providers/stripe/webhook` subscribed to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`, `refund.created`, `refund.updated`, `refund.failed`. Ship a dev build (not Expo Go) on an eligible phone (Android 13+ NFC / iPhone XS+); for iPhone, Apple must first approve the Tap to Pay entitlement for this bundle id (see above). Verify credentials with `STRIPE_SECRET_KEY=sk_test_... python3 backend/scripts/stripe_smoke.py`, tap with test keys (the simulated reader needs no physical card), then swap in `sk_live_...`.
+
+**3. Razorpay** (India): `rzp_live_...` keys plus `TAPPAY_RAZORPAY_WEBHOOK_SECRET`; for card tap also a POS account/device with its `device_id` (per shop, or `TAPPAY_RAZORPAY_POS_DEVICE_ID` as fallback) and `TAPPAY_RAZORPAY_POS_ENABLED=true` — ask Razorpay POS support to turn test mode off on the device when you go live. Webhook `https://<API>/v1/providers/razorpay/webhook` subscribed to `payment.authorized`, `payment.captured`, `qr_code.credited`, `refund.processed`, `refund.failed`. Verify with `backend/scripts/razorpay_smoke.py` (UPI QR) and `backend/scripts/razorpay_pos_smoke.py` (POS tap on the device it pushes to) using test keys, plus one test-mode QR payment and POS tap through the app before live keys. If the webhook cannot reach your server yet (e.g. laptop testing), the app still completes: polling a POS payment reconciles it from Razorpay's order status. `TAPPAY_RAZORPAY_ROUTE=true` additionally settles each shop through its linked account (see below); without it, Razorpay settles the POS/UPI account directly.
+
+**4. Shops:** each real shop must save payout details before its first charge (enforced in live mode too), and Stripe shops need their real `tml_...`. Roll out to one shop, take one small real tap, check the provider dashboard and the receipt, then open it up. Rollback is `TAPPAY_PROVIDER_MODE=mock` — in-flight provider webhooks are still processed, because they are verified per provider, not by mode. Still to add before scale (see "Before taking real money"): database migrations, rate limiting and backups.
 
 ## Settling shops with Razorpay Route
 

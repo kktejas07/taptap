@@ -115,4 +115,62 @@ def test_admin_issues_a_shop_code_for_a_staff_phone(client):
     assert joined.status_code == 200 and joined.json()["merchant"]["id"] == m["id"]
 
     assert client.post(f"/v1/admin/merchants/{m['id']}/join-code", headers=auth(t)).status_code == 403
+
+
+def test_gateways_screen_status_encrypted_save_and_clear(client, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from app import gateway_settings
+    from app.providers import registry
+
+    s = get_settings()
+    for attr in ("razorpay_key_id", "razorpay_key_secret", "razorpay_webhook_secret", "razorpay_pos_device_id",
+                 "razorpay_pos_store_id", "stripe_secret_key", "stripe_webhook_secret"):
+        monkeypatch.setattr(s, attr, "")
+    monkeypatch.setattr(s, "razorpay_pos_enabled", False)
+    monkeypatch.setattr(s, "provider_mode", "live")
+    boss = sign_in(client, "boss@example.com")
+    owner, _ = shop(client, "owner@example.com")
+
+    # Without an encryption key the screen is read-only; environment values (unset here) show as not set.
+    monkeypatch.setattr(s, "settings_encryption_key", "")
+    st = client.get("/v1/admin/gateways", headers=auth(boss)).json()
+    assert st["encryption_ready"] is False and st["razorpay"]["configured"] is False
+    assert client.put("/v1/admin/gateways/razorpay", json={"key_id": "rzp_test_abc123"}, headers=auth(boss)).status_code == 503
+    assert client.get("/v1/admin/gateways", headers=auth(owner)).status_code == 403  # superadmin only
+
+    monkeypatch.setattr(s, "settings_encryption_key", Fernet.generate_key().decode())
+    r = client.put("/v1/admin/gateways/razorpay", headers=auth(boss), json={
+        "key_id": "rzp_test_abc123", "key_secret": "rzpsecretvalue1", "webhook_secret": "rzpwhsecvalue1",
+        "pos_enabled": True, "pos_device_id": "device_42"})
+    assert r.status_code == 200
+    assert "rzpsecretvalue1" not in r.text and "rzpwhsecvalue1" not in r.text  # secrets never come back
+    rz = r.json()["razorpay"]
+    assert rz["configured"] is True and rz["pos_enabled"] is True and rz["pos_device_set"] is True
+    assert rz["key_id_preview"] == "rzp_test…c123" and rz["key_id_source"] == "settings"
+    adapter = registry.resolve_adapter("IN", "card_tap")
+    assert adapter.name == "razorpay" and adapter.pos_device_id == "device_42"  # saved keys are live for payments
+
+    r = client.put("/v1/admin/gateways/stripe", headers=auth(boss),
+                   json={"secret_key": "sk_test_abc123456", "webhook_secret": "whsec_value1"})
+    assert r.status_code == 200 and "sk_test_abc123456" not in r.text and "whsec_value1" not in r.text
+    assert r.json()["stripe"]["configured"] is True
+    assert registry.get_adapter("stripe").secret_key == "sk_test_abc123456"
+
+    # Superadmin channel switches take effect immediately and report gateway configuration separately.
+    r = client.put("/v1/admin/gateways/alerts", headers=auth(boss), json={"sms_enabled": False, "whatsapp_enabled": False})
+    assert r.status_code == 200 and r.json()["alerts"]["sms_enabled"] is False
+    assert r.json()["alerts"]["whatsapp_enabled"] is False and r.json()["alerts"]["email_enabled"] is True
+    assert r.json()["alerts"]["sms_configured"] is False  # no SMS gateway configured in this test env
+    client.put("/v1/admin/gateways/alerts", headers=auth(boss), json={"sms_enabled": True, "whatsapp_enabled": True})
+
+    # Clearing a saved value falls back to the (empty) environment again.
+    client.put("/v1/admin/gateways/razorpay", headers=auth(boss), json={"key_secret": "", "pos_enabled": False})
+    client.put("/v1/admin/gateways/stripe", headers=auth(boss), json={"secret_key": "", "webhook_secret": ""})
+    st = client.get("/v1/admin/gateways", headers=auth(boss)).json()
+    assert st["razorpay"]["key_secret_set"] is False and st["razorpay"]["pos_enabled"] is False
+    assert st["stripe"]["configured"] is False
+    gateway_settings._cache.clear()
+    registry._adapters.pop("razorpay", None)
+    registry._adapters.pop("stripe", None)
     assert client.post("/v1/admin/merchants/nope/join-code", headers=auth(boss)).status_code == 404

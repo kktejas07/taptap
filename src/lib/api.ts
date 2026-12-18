@@ -2,7 +2,8 @@ import type { Config } from './storage';
 
 export type NextAction =
   | { type: 'show_qr'; intent_url?: string | null; qr_data?: string | null; image_url?: string | null }
-  | { type: 'collect_tap'; sdk: string }
+  | { type: 'collect_tap'; sdk: string; simulated?: boolean }
+  | { type: 'show_pos_tap'; sdk: string; order_id?: string; device_id?: string }
   | { type: 'await_customer' }
   | null;
 
@@ -138,6 +139,11 @@ export class TapPayApi {
     return this.call<{ data: AdminPayment[] }>(`/v1/admin/payments?${qs.toString()}`).then((r) => r.data);
   };
 
+  adminGateways = () => this.call<GatewayStatus>('/v1/admin/gateways');
+  adminSaveRazorpay = (body: Record<string, unknown>) => this.send<GatewayStatus>('PUT', '/v1/admin/gateways/razorpay', body);
+  adminSaveStripe = (body: Record<string, unknown>) => this.send<GatewayStatus>('PUT', '/v1/admin/gateways/stripe', body);
+  adminSaveAlerts = (body: Record<string, unknown>) => this.send<GatewayStatus>('PUT', '/v1/admin/gateways/alerts', body);
+
   tapCases = (status = 'pending_human') => this.call<{ data: TapCase[] }>(`/v1/admin/tap/cases?status=${status}`).then((r) => r.data);
   tapRun = () => this.send<{ opened: number }>('POST', '/v1/admin/tap/run');
   tapDecide = (id: string, decision: 'approve' | 'reject', note: string) => this.send<TapCase>('POST', `/v1/admin/tap/cases/${id}/decide`, { decision, note });
@@ -166,6 +172,15 @@ export type Receipt = {
 export type Referral = { code: string; currency: string; bonus_minor: number | null; joined: number; qualified: number; owed_minor: number };
 export type SavedMethod = { id: string; kind: 'card' | 'upi'; label: string; last4: string | null; upi_id: string | null };
 export type WalletRequest = { has_method?: boolean; payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };
+
+export type GatewayStatus = {
+  encryption_ready: boolean;
+  alerts: { email_enabled: boolean; email_configured: boolean; sms_enabled: boolean; sms_configured: boolean;
+    whatsapp_enabled: boolean; whatsapp_configured: boolean; push_enabled: boolean };
+  razorpay: { configured: boolean; key_id_preview: string; key_id_source: string; key_secret_set: boolean;
+    webhook_secret_set: boolean; pos_enabled: boolean; pos_device_set: boolean; pos_store_set: boolean };
+  stripe: { configured: boolean; secret_preview: string; secret_source: string; webhook_secret_set: boolean };
+};
 
 export type AdminOverview = { shops: number; suspended: number; needs_review: number; avg_rating: number | null;
   days: { date: string; currency: string; payments: number; gross_minor: number }[] };

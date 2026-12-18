@@ -115,7 +115,7 @@ class PhonePeAdapter:
         action = {"type": "show_qr", "intent_url": body.get("intentUrl"), "qr_data": body.get("qrData")}
         return ProviderPayment(body["orderId"], None, action)
 
-    def cancel(self, provider_ref: str, merchant_account_id: str | None) -> None:
+    def cancel(self, provider_ref: str, merchant_account_id: str | None, device_id: str | None = None) -> None:
         return None  # no cancel API; the order expires (see module docstring)
 
     def refund(self, data: RefundInput) -> ProviderRefund:

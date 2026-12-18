@@ -8,7 +8,7 @@
  */
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import React, { useCallback, useRef } from 'react';
-import { PermissionsAndroid, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import { useSession } from './session';
 
 type Sdk = typeof import('@stripe/stripe-terminal-react-native');
@@ -37,13 +37,9 @@ export function TerminalGate({ children }: { children: React.ReactNode }) {
   return <Provider tokenProvider={tokenProvider} logLevel="error">{children}</Provider>;
 }
 
-async function ensureAndroidPermission(): Promise<boolean> {
-  if (Platform.OS !== 'android') return true;
-  const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
-  return r === PermissionsAndroid.RESULTS.GRANTED;
-}
-
-/** Hook used by the payment screen. Safe to call everywhere: without the SDK it reports unavailable. */
+/** Hook used by the payment screen. Safe to call everywhere: without the SDK it reports unavailable.
+ * Tap to Pay reads the card with NFC on this phone (Android and iPhone alike); unlike Bluetooth reader
+ * discovery it needs no location permission, so nothing is asked for here and SDK errors surface as-is. */
 export function useTapToPay() {
   const { api } = useSession();
   // The SDK hook can only be called under the provider, so split by whether the SDK exists (a constant).
@@ -51,9 +47,8 @@ export function useTapToPay() {
   const initialized = useRef(false);
   const connected = useRef(false);
 
-  const collect = useCallback(async (clientSecret: string): Promise<TapResult> => {
+  const collect = useCallback(async (clientSecret: string, simulated = false): Promise<TapResult> => {
     if (!terminal || !api) return { ok: false, message: 'Card tap needs the full app build, not Expo Go.' };
-    if (!(await ensureAndroidPermission())) return { ok: false, message: 'Location permission is required for card tap.' };
     try {
       if (!initialized.current) {
         const init = await terminal.initialize();
@@ -63,7 +58,7 @@ export function useTapToPay() {
       if (!connected.current) {
         const locationId = (await api.connectionToken()).location_id;
         if (!locationId) return { ok: false, message: 'This merchant has no Stripe Terminal location yet.' };
-        const conn = await terminal.easyConnect({ discoveryMethod: 'tapToPay', locationId });
+        const conn = await terminal.easyConnect({ discoveryMethod: 'tapToPay', locationId, ...(simulated ? { simulated: true } : {}) });
         if (conn.error) return { ok: false, message: conn.error.message };
         connected.current = true;
       }

@@ -48,7 +48,7 @@ export default function PaymentScreen() {
 
   const startTap = useCallback(async () => {
     if (!p?.client_token) return;
-    const r = await tap.collect(p.client_token);
+    const r = await tap.collect(p.client_token, p.next_action?.type === 'collect_tap' ? !!p.next_action.simulated : false);
     setNote(r.ok ? '' : r.message ?? 'Tap failed');
   }, [p, tap]);
 
@@ -58,7 +58,7 @@ export default function PaymentScreen() {
     if (autoTried.current || !p || p.provider === 'mock' || FINAL.has(p.state)) return;
     if (p.next_action?.type !== 'collect_tap' || !tap.available || !p.client_token) return;
     autoTried.current = true;
-    tap.collect(p.client_token).then((r) => { if (!r.ok) setNote(r.message ?? 'Tap failed'); });
+    tap.collect(p.client_token, !!p.next_action.simulated).then((r) => { if (!r.ok) setNote(r.message ?? 'Tap failed'); });
   }, [p, tap]);
 
   async function simulateTap() {
@@ -179,6 +179,14 @@ export default function PaymentScreen() {
         </View>
       )}
 
+      {action?.type === 'show_pos_tap' && (
+        <View style={s.center}>
+          <Rings />
+          <Text style={s.tapTitle}>Tap the card on the card machine</Text>
+          <Text style={s.light}>The amount is on the machine screen. The customer taps their card there; this phone just shows the bill waiting.{offline ? ' No internet. Checking again…' : ''}</Text>
+        </View>
+      )}
+
       {action?.type === 'collect_tap' && (
         <View style={s.center}>
           <Rings />
@@ -196,9 +204,9 @@ export default function PaymentScreen() {
       )}
 
       <View style={{ gap: 10 }}>
-        {(action?.type === 'collect_tap' || action?.type === 'await_customer') && (
-          <PayAlternatives amountMinor={p.amount_minor} from={action.type === 'collect_tap' ? 'card_tap' : 'taptap'} cancelId={p.id}
-            showQr={action.type === 'collect_tap' ? (!!note || (p.provider !== 'mock' && !tap.available)) : false}
+        {(action?.type === 'collect_tap' || action?.type === 'await_customer' || action?.type === 'show_pos_tap') && (
+          <PayAlternatives amountMinor={p.amount_minor} from={action.type === 'await_customer' ? 'taptap' : 'card_tap'} cancelId={p.id}
+            showQr={action.type === 'collect_tap' ? (!!note || (p.provider !== 'mock' && !tap.available)) : action?.type === 'show_pos_tap'}
             onCreated={(nid) => router.replace({ pathname: '/pay/[id]', params: { id: nid } })} />
         )}
         {!!note && <Text style={[s.light, { fontWeight: '700' }]}>{note}</Text>}

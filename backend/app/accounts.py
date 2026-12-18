@@ -82,7 +82,8 @@ def user_dict(u: User) -> dict:
             "notifications": u.notifications or DEFAULT_NOTIFICATIONS}
 
 
-DEFAULT_NOTIFICATIONS = {"payment_sound": True, "declined": True, "needs_review": True, "daily_summary": True, "news": False}
+DEFAULT_NOTIFICATIONS = {"payment_sound": True, "paid": True, "declined": True, "needs_review": True,
+                         "refunds": True, "daily_summary": True, "news": False}
 
 
 # ---- Sign in ------------------------------------------------------------------------------------
@@ -330,6 +331,8 @@ class MerchantUpdate(BaseModel):
     business_type: str | None = Field(default=None, max_length=60)
     address: str | None = Field(default=None, max_length=300)
     tax_id: str | None = Field(default=None, max_length=40)
+    pos_device_id: str | None = Field(default=None, max_length=80, description="Razorpay POS device card taps are pushed to (India)")
+    pos_store_id: str | None = Field(default=None, max_length=80)
     staff_charge_limit_minor: int | None = Field(default=None, ge=0, description="0 removes the limit")
     gst_rate_bps: int | None = Field(default=None, ge=-1, le=4000, description="GST included in prices, in basis points (1800 = 18%). -1 turns GST invoices off")
     bank: Bank | None = None
@@ -389,7 +392,7 @@ def my_document(body: DocumentIn, request: Request, p: Principal = Depends(requi
 @router.patch("/merchants/{merchant_id}")
 def merchant_update(merchant_id: str, body: MerchantUpdate, p: Principal = Depends(require_secret), db: Session = Depends(get_db)):
     m = merchant_for(db, p, merchant_id)
-    for field in ("name", "business_type", "address", "tax_id"):
+    for field in ("name", "business_type", "address", "tax_id", "pos_device_id", "pos_store_id"):
         value = getattr(body, field)
         if value is not None:
             setattr(m, field, value.strip() or None if field != "name" else value.strip())

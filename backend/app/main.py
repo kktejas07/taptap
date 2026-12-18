@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import settlement, accounts, admin, email_templates, invoices, ledger, limits, mailer, push, service, summary, wallet, webhooks_out
+from . import settlement, accounts, admin, alerts, email_templates, invoices, ledger, limits, mailer, push, service, summary, wallet, webhooks_out
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
 from .db import SessionLocal, engine, ensure_columns, get_db, relax_not_null
@@ -60,6 +60,10 @@ async def lifespan(_: FastAPI):
         raise RuntimeError("Set TAPPAY_ADMIN_TOKEN to a long random value before running against a real database")
     Base.metadata.create_all(engine)  # creates missing tables
     ensure_columns(engine, Base.metadata)  # adds new nullable columns to existing tables
+    from . import gateway_settings as _gw  # saved Gateways-screen keys override the environment from boot
+
+    with SessionLocal() as _db:
+        _gw.load(_db)
     relax_not_null(engine, Base.metadata)  # columns that may now be empty
     task = asyncio.create_task(_webhook_worker()) if get_settings().run_webhook_worker else None
     yield
@@ -90,8 +94,15 @@ async def api_error_handler(_: Request, exc: ApiError):
 
 @app.get("/health")
 def health():
-    mode = get_settings().provider_mode
-    return {"ok": True, "provider_mode": mode, "test_mode": mode == "mock"}
+    # Configured flags only (never key values): enough to verify a live deploy from outside the server.
+    # Effective values include keys saved in the superadmin Gateways screen.
+    from . import gateway_settings as _gw
+
+    s, eff = get_settings(), _gw.effective()
+    return {"ok": True, "provider_mode": s.provider_mode, "test_mode": s.provider_mode == "mock",
+            "stripe_configured": bool(eff["stripe_secret_key"] and eff["stripe_webhook_secret"]),
+            "razorpay_configured": bool(eff["razorpay_key_id"] and eff["razorpay_key_secret"] and eff["razorpay_webhook_secret"]),
+            "razorpay_pos_enabled": eff["razorpay_pos_enabled"]}
 
 
 # ---- Admin bootstrap ---------------------------------------------------------------------------
@@ -119,7 +130,8 @@ def create_merchant(body: MerchantCreate, p: Principal = Depends(require_secret)
         if not referrer:
             raise ApiError(422, "invalid_referral_code", "That referral code does not exist")
     m = Merchant(tenant_id=p.tenant.id, name=body.name, country=country, provider_account_id=body.provider_account_id,
-                 terminal_location_id=body.terminal_location_id, referred_by_id=referrer.id if referrer else None,
+                 terminal_location_id=body.terminal_location_id, pos_device_id=body.pos_device_id,
+                 pos_store_id=body.pos_store_id, referred_by_id=referrer.id if referrer else None,
                  business_type=body.business_type, address=body.address, tax_id=body.tax_id)
     db.add(m)
     db.commit()
@@ -234,6 +246,7 @@ def create_payment(body: PaymentCreate, background: BackgroundTasks, request: Re
         reference=body.reference, idempotency_key=idempotency_key, customer_user_id=customer_id)
     if created and payment.method == "taptap":
         push.approval_requested(db, payment)
+        alerts.notify_approval(db, payment)
     background.add_task(_deliver_now)
     return JSONResponse(payment_dict(payment), status_code=201 if created else 200)
 
@@ -241,6 +254,7 @@ def create_payment(body: PaymentCreate, background: BackgroundTasks, request: Re
 @app.get("/v1/payments/{payment_id}")
 def get_payment(payment_id: str, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
     payment = _owned_payment(db, p, payment_id)
+    service.reconcile_pos_payment(db, payment)  # POS poll fallback; the app already polls this endpoint
     out = payment_dict(payment)
     out["refunds"] = [refund_dict(r) for r in payment.refunds]
     out["events"] = [{"type": e.type, "created_at": e.created_at.isoformat(), "detail": e.detail}

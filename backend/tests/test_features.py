@@ -173,6 +173,79 @@ def test_push_is_off_by_default_in_tests_and_never_breaks_payments(client, monke
         assert push.payment_paid(db, db.get(Payment, pid)) == 0
 
 
+# ---- Payment alerts (email / SMS / WhatsApp) -----------------------------------------------------
+
+def test_sms_and_whatsapp_gateways_post_bearer_json(monkeypatch):
+    import httpx
+
+    from app import alerts
+
+    calls = []
+
+    def handler(req):
+        calls.append((str(req.url), req.headers.get("authorization"), req.content.decode()))
+        return httpx.Response(200, json={"ok": True})
+
+    s = get_settings()
+    monkeypatch.setattr(s, "sms_url", "https://sms.example.test/send")
+    monkeypatch.setattr(s, "sms_api_key", "smskey")
+    monkeypatch.setattr(s, "sms_from", "+10000000000")
+    monkeypatch.setattr(s, "whatsapp_url", "https://wa.example.test/send")
+    monkeypatch.setattr(s, "whatsapp_api_key", "wakey")
+    monkeypatch.setattr(s, "whatsapp_from", "+10000000001")
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    assert alerts.send_sms("+919999999999", "hello", client=client) == ""
+    assert alerts.send_whatsapp("+919999999999", "hello", client=client) == ""
+    assert calls[0][1] == "Bearer smskey"
+    import json as _json
+    assert _json.loads(calls[0][2]) == {"to": "+919999999999", "from": "+10000000000", "text": "hello"}
+    assert calls[1][1] == "Bearer wakey"
+    monkeypatch.setattr(s, "sms_url", "")
+    with pytest.raises(alerts.AlertError):
+        alerts.send_sms("+919999999999", "hello", client=client)
+
+
+def test_payment_alerts_reach_owner_by_email_sms_whatsapp_and_respect_prefs(client, monkeypatch):
+    from app import alerts
+    from app.models import User
+
+    mails, sms, wa = [], [], []
+    monkeypatch.setattr(mailer, "send_email", lambda to, subject, text, html: mails.append((to, subject, text)) or "m")
+    monkeypatch.setattr(alerts, "send_sms", lambda to, text, client=None: sms.append((to, text)) or "")
+    monkeypatch.setattr(alerts, "send_whatsapp", lambda to, text, client=None: wa.append((to, text)) or "")
+    monkeypatch.setattr(alerts, "_spawn", lambda fn, *a: fn(*a))  # run inline so the test can see sends
+
+    owner, m = shop(client)
+    with SessionLocal() as db:
+        db.query(User).filter_by(email="owner@example.com").update({"phone": "+919999999999"})
+        db.commit()
+
+    pid = paid(client, owner, m, 125000)
+    assert [x[0] for x in mails] == ["owner@example.com"]
+    assert mails[0][1].startswith("Payment received · INR 1,250.00")
+    assert sms and wa and sms[0][0] == "+919999999999" and "Sharma Stores" in sms[0][1] and "received" in sms[0][1]
+
+    mails.clear(); sms.clear()
+    p = pay(client, owner, m["id"], 7000).json()
+    simulate(client, owner, p["id"], "declined")
+    assert mails[0][1].startswith("Payment declined") and sms and "declined" in sms[0][1]
+
+    mails.clear(); sms.clear()
+    r = client.post("/v1/refunds", json={"payment_id": pid}, headers=auth(owner)).json()
+    assert r["state"] == "succeeded"
+    assert mails[0][1].startswith("Refund completed") and sms and "refund" in sms[0][1].lower()
+
+    mails.clear(); sms.clear()
+    with SessionLocal() as db:
+        alerts.notify_settlement(db, db.get(Payment, pid), 125000, "released")
+    assert mails[0][1].startswith("Payment released to your payout account") and sms and "released" in sms[0][1]
+
+    client.patch("/v1/me", json={"notifications": {"paid": False}}, headers=auth(owner))
+    mails.clear(); sms.clear()
+    paid(client, owner, m, 3000)
+    assert mails == [] and sms == []  # the owner's paid-alert preference silences email/SMS/WhatsApp
+
+
 # ---- Daily summary email --------------------------------------------------------------------------
 def configure_mail(monkeypatch):
     s = get_settings()
@@ -196,7 +269,7 @@ def test_daily_summary_sent_once_for_yesterday_with_sales(client, monkeypatch):
         now = datetime.now(timezone.utc).replace(hour=5, minute=0)
         assert summary.send_daily_summaries(db, now) == 1
         assert summary.send_daily_summaries(db, now) == 0  # never twice
-    to, subject, text = mails[0]
+    to, subject, text = next(x for x in mails if x[1].startswith("Your sales for"))  # payment alerts also mail the owner
     assert to == "owner@example.com" and "1,300.00" in subject and "Payments: 2" in text
 
     # too early in the day: nothing is sent

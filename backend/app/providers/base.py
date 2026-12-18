@@ -20,6 +20,10 @@ class CreatePaymentInput:
     currency: str
     method: str
     reference: str | None = None
+    # Card-tap terminal to push the payment to (Razorpay POS device / store). None = the adapter's own default.
+    device_id: str | None = None
+    store_id: str | None = None
+    merchant_name: str | None = None
 
 
 @dataclass
@@ -64,7 +68,7 @@ class ProviderAdapter(Protocol):
 
     def create_payment(self, data: CreatePaymentInput) -> ProviderPayment: ...
 
-    def cancel(self, provider_ref: str, merchant_account_id: str | None) -> None: ...
+    def cancel(self, provider_ref: str, merchant_account_id: str | None, device_id: str | None = None) -> None: ...
 
     def refund(self, data: RefundInput) -> ProviderRefund: ...
 

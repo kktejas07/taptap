@@ -13,7 +13,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import states
+from . import alerts, states
 from .config import get_settings
 from .errors import ApiError
 from .models import Merchant, Payment, User, new_id
@@ -77,6 +77,8 @@ def after_capture(db: Session, payment: Payment, fee_bps: int) -> None:
         payment.transfer_state = "failed"
         log.warning("transfer failed for %s: %s", payment.id, exc)
     db.commit()
+    alerts.notify_settlement(db, payment, net,
+                             "released" if payment.transfer_state == "done" else "settlement_failed")
 
 
 def retry_pending(db: Session) -> int:

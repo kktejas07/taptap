@@ -1,6 +1,7 @@
 """Routes a (merchant country, payment method) pair to a provider adapter."""
 from __future__ import annotations
 
+from .. import gateway_settings
 from ..config import get_settings
 from .base import ProviderAdapter
 from .mock import MockAdapter
@@ -16,10 +17,12 @@ class MethodUnavailable(Exception):
         self.message = message
 
 
-# Countries where Stripe lists Tap to Pay; confirm against Stripe's regional table before launch.
+# Stripe Tap to Pay general-availability countries (union of the iPhone and Android lists in Stripe's docs;
+# preview countries are opt-in via TAPPAY_STRIPE_EXTRA_TAP_COUNTRIES once Stripe enables them on the account).
+# India is in neither list: phone tap there is Razorpay POS, and Stripe needs a supported-country account.
 STRIPE_TAP_COUNTRIES = {
-    "US", "CA", "GB", "AU", "NZ", "SG", "HK",
-    "AT", "BE", "CZ", "DK", "FI", "FR", "DE", "IE", "IT", "LU", "NL", "NO", "PL", "PT", "ES", "SE", "CH",
+    "US", "CA", "GB", "AU", "NZ", "SG", "MY", "NO", "JP",
+    "AT", "BE", "CH", "CY", "CZ", "DE", "DK", "ES", "FI", "FR", "HU", "IE", "IT", "LT", "LU", "NL", "PL", "PT", "SE",
 }
 
 _adapters: dict[str, ProviderAdapter] = {}
@@ -37,14 +40,18 @@ def get_adapter(name: str) -> ProviderAdapter:
     if name == "mock":
         adapter: ProviderAdapter = MockAdapter()
     elif name == "stripe":
-        adapter = StripeAdapter(s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_api_base)
+        eff = gateway_settings.effective()  # Gateways-screen values win over the environment
+        adapter = StripeAdapter(eff["stripe_secret_key"], eff["stripe_webhook_secret"], s.stripe_api_base)
     elif name == "phonepe":
         adapter = PhonePeAdapter(
             s.phonepe_client_id, s.phonepe_client_version, s.phonepe_client_secret,
             s.phonepe_webhook_username, s.phonepe_webhook_password, s.phonepe_env,
         )
     elif name == "razorpay":
-        adapter = RazorpayAdapter(s.razorpay_key_id, s.razorpay_key_secret, s.razorpay_webhook_secret, route=s.razorpay_route)
+        eff = gateway_settings.effective()  # Gateways-screen values win over the environment
+        adapter = RazorpayAdapter(eff["razorpay_key_id"], eff["razorpay_key_secret"], eff["razorpay_webhook_secret"],
+                                  route=s.razorpay_route, pos_device_id=eff["razorpay_pos_device_id"],
+                                  pos_store_id=eff["razorpay_pos_store_id"])
     else:
         raise KeyError(name)
     _adapters[name] = adapter
@@ -69,10 +76,13 @@ def resolve_adapter(country: str, method: str) -> ProviderAdapter:
             raise MethodUnavailable("method_unavailable", f"{gateway} does not support {method}")
         return adapter
     if method == "card_tap":
-        extra = {c.strip().upper() for c in get_settings().stripe_extra_tap_countries.split(",") if c.strip()}
+        s = get_settings()
+        if country == "IN" and gateway_settings.effective()["razorpay_pos_enabled"]:  # tapped on the shop's POS device
+            return get_adapter("razorpay")
+        extra = {c.strip().upper() for c in s.stripe_extra_tap_countries.split(",") if c.strip()}
         if country in STRIPE_TAP_COUNTRIES or country in extra:
             return get_adapter("stripe")
         if country == "IN":
-            raise MethodUnavailable("method_unavailable", "card tap in India needs a SoftPOS partner that is not configured yet")
+            raise MethodUnavailable("method_unavailable", "card tap in India needs Razorpay POS (TAPPAY_RAZORPAY_POS_ENABLED=true) or a SoftPOS partner")
         raise MethodUnavailable("method_unavailable", f"card tap is not available in {country}")
     raise MethodUnavailable("method_unavailable", f"unknown method {method}")

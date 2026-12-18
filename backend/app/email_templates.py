@@ -161,6 +161,52 @@ def receipt(*, shop: str, amount_minor: int, currency: str, receipt_no: str, url
     return subject, text, _layout(f"Your receipt from {shop}", subject, body)
 
 
+_ALERT_TITLES = {
+    "captured": "Payment received",
+    "declined": "Payment declined",
+    "needs_review": "Payment needs a check",
+    "refund_succeeded": "Refund completed",
+    "refund_failed": "Refund failed",
+    "approval": "Payment approval requested",
+    "released": "Payment released to your payout account",
+    "settlement_failed": "Payout release failed — retrying automatically",
+}
+_ALERT_LINES = {
+    "captured": "The payment was collected successfully.",
+    "declined": "The customer's bank said no. No money has moved.",
+    "needs_review": "Money arrived after this bill was cancelled or declined. It is recorded and flagged — please check before handing over goods.",
+    "refund_succeeded": "The refund below has completed.",
+    "refund_failed": "This refund did not go through. Please check it in the app.",
+    "approval": "A shop is waiting for you to approve this amount in Tap Tap.",
+    "released": "This payment's share was transferred to your payout account. Your bank or UPI settlement follows on Razorpay's cycle.",
+    "settlement_failed": "We could not transfer this payment's share to your payout account. Tap Tap retries automatically; no action is needed unless it keeps failing.",
+}
+
+
+def payment_alert(*, shop: str, kind: str, amount_minor: int, currency: str,
+                  payment_id: str, detail: str | None = None) -> tuple[str, str, str]:
+    """Shop/customer alert email for a payment event (sent by app/alerts.py, alongside push/SMS/WhatsApp)."""
+    title = _ALERT_TITLES.get(kind, "Tap Tap payment update")
+    amount = money(amount_minor, currency)
+    rows = [("Amount", amount), ("Reference", "…" + payment_id[-8:].upper())]
+    if detail:
+        rows.append(("Detail", detail))
+    text = (f"{title}: {amount} at {shop}.\n\n{_ALERT_LINES.get(kind, '')}\n"
+            + "".join(f"{k}: {v}\n" for k, v in rows)
+            + "\nOpen Tap Tap for details. Security alerts cannot be turned off." if kind == "approval"
+            else f"{title}: {amount} at {shop}.\n\n{_ALERT_LINES.get(kind, '')}\n"
+            + "".join(f"{k}: {v}\n" for k, v in rows) + "\nManage alerts in the app under Notifications.")
+    body = (
+        f'<p style="margin:0 0 4px;font-family:{FONT};font-size:14px;font-weight:700;letter-spacing:.4px;'
+        f'text-transform:uppercase;color:{MUTE}">Tap Tap alert</p>'
+        f'<h1 style="margin:0;font-family:{FONT};font-size:24px;line-height:32px;color:{INK}">{_e(title)}</h1>'
+        f'<p style="margin:12px 0;font-family:{FONT};font-size:15px;line-height:23px;color:{MUTE}">{_e(_ALERT_LINES.get(kind, ""))}</p>'
+        f'<p style="margin:18px 0;font-family:{FONT};font-size:34px;line-height:40px;font-weight:800;color:{INK}">{_e(amount)}</p>'
+        f'{_details(rows)}'
+    )
+    return f"{title} · {amount}", text, _layout(title, title, body)
+
+
 def daily_summary(*, shop: str, day, currency: str | None, payments: int, gross_minor: int,
                   refunded_minor: int, net_minor: int, methods: dict[str, dict]) -> tuple[str, str, str]:
     net = money(net_minor, currency)

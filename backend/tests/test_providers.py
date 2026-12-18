@@ -49,6 +49,7 @@ def test_stripe_end_to_end_us_card_tap(client, tenant, monkeypatch):
     assert r.status_code == 201
     p = r.json()
     assert p["client_token"] == "pi_123_secret_abc" and p["next_action"]["sdk"] == "stripe_terminal"
+    assert p["next_action"]["simulated"] is True  # sk_test_ keys tap on the simulated reader, no physical card needed
     method, path, form, headers = calls[0]
     assert form["amount"] == "2500" and form["currency"] == "usd"
     assert form["payment_method_types[]"] == "card_present" and form["metadata[payment_id]"] == p["id"]
@@ -265,6 +266,138 @@ def test_razorpay_non_captured_credit_is_ignored():
     body = json.dumps({"event": "qr_code.credited", "payload": {
         "qr_code": {"entity": {"id": "qr_ABC"}}, "payment": {"entity": {"id": "pay_1", "status": "failed"}}}}).encode()
     assert a.parse_webhook(rzp_sig(body), body).kind == "ignored"
+
+
+# ---- Razorpay POS (card tap in India, Wireless Push) -----------------------------------------
+def razorpay_pos_adapter(calls, **kw):
+    import base64
+
+    from app.providers.razorpay_adapter import RazorpayAdapter
+
+    state = {"paid": False}  # flip to True once the tap on the device has succeeded
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content) if req.content else None
+        calls.append((req.method, req.url.path, body, dict(req.headers)))
+        if req.method == "POST" and req.url.path == "/v1/orders":
+            return httpx.Response(200, json={"id": "order_POS1", "status": "created", "amount": body["amount"],
+                                             "currency": body["currency"], "receipt": body.get("receipt")})
+        if req.method == "POST" and req.url.path == "/v1/devices/activity":
+            return httpx.Response(200, json={"id": "pda_1", "entity": "device.activity", "status": "processing",
+                                             "action": (body or {}).get("action")})
+        if req.method == "GET" and req.url.path == "/v1/orders/order_POS1":
+            status = "authorized" if state["paid"] else "failed"
+            return httpx.Response(200, json={"id": "order_POS1", "status": "attempted", "payments": {
+                "items": [{"id": "pay_POS1", "status": status, "method": "card", "amount": 50000}]}})
+        if req.url.path == "/v1/payments/pay_POS1/refund":
+            return httpx.Response(200, json={"id": "rfnd_1", "status": "pending"})
+        return httpx.Response(404, json={"error": {"description": "not found"}})
+
+    a = RazorpayAdapter("rzp_test_key", "secret", RZP_SECRET, client=httpx.Client(transport=httpx.MockTransport(handler)), **kw)
+    a._key_only_basic = "Basic " + base64.b64encode(b"rzp_test_key:").decode()
+    a._pos_paid = state
+    return a
+
+
+def pos_webhook(name, pay_overrides=None, event_id="evt_pos"):
+    pay = {"id": "pay_POS1", "status": "authorized", "order_id": "order_POS1", "method": "card",
+           "amount": 50000, "currency": "INR", "store_id": "store_42", "device_id": "device_123", "notes": []}
+    pay.update(pay_overrides or {})
+    return json.dumps({"event": name, "payload": {"payment": {"entity": pay}}}).encode(), event_id
+
+
+def test_razorpay_pos_end_to_end(client, tenant, monkeypatch):
+    monkeypatch.setattr(get_settings(), "provider_mode", "live")
+    monkeypatch.setattr(get_settings(), "razorpay_pos_enabled", True)
+    calls: list = []
+    a = razorpay_pos_adapter(calls)
+    install_adapter(a)
+    key = tenant["secret_key"]
+    m = make_merchant(client, key, "IN", pos_device_id="device_123")
+
+    r = pay(client, key, m["id"], 50000, "INR", "card_tap")
+    assert r.status_code == 201
+    p = r.json()
+    assert p["provider"] == "razorpay" and p["client_token"] is None
+    assert p["next_action"] == {"type": "show_pos_tap", "sdk": "razorpay_pos",
+                                "order_id": "order_POS1", "device_id": "device_123"}
+    (om, opath, obody, _), (_, _, abody, ahdr) = calls[0], calls[1]
+    assert opath == "/v1/orders" and obody == {"amount": 50000, "currency": "INR", "receipt": p["id"],
+                                               "notes": {"payment_id": p["id"]}}
+    assert ahdr["authorization"] == a._key_only_basic  # Device Activity: key id only, no secret
+    assert abody["device_id"] == "device_123" and abody["action"] == "initiate_checkout"
+    checkout = abody["initiate_checkout"]
+    assert checkout["order_id"] == "order_POS1" and checkout["amount"] == 50000 and checkout["type"] == "in_person"
+    assert checkout["prefill"] == {"method": "card"} and checkout["name"] == m["name"]
+
+    # A declined tap on the device is not final: the customer can retry while the checkout is open.
+    failed, _ = pos_webhook("payment.failed", {"status": "failed", "error_description": "card declined"}, "evt_f1")
+    out = client.post("/v1/providers/razorpay/webhook", content=failed, headers={"x-razorpay-signature": rzp_sig(failed)["x-razorpay-signature"], "x-razorpay-event-id": "evt_f1"})
+    assert out.json()["outcome"] == "ignored"
+    assert get_payment(client, key, p["id"])["state"] == "requires_action"
+
+    authorized, _ = pos_webhook("payment.authorized", event_id="evt_a1")
+    hdrs = {"x-razorpay-signature": rzp_sig(authorized)["x-razorpay-signature"], "x-razorpay-event-id": "evt_a1"}
+    assert client.post("/v1/providers/razorpay/webhook", content=authorized, headers=hdrs).json()["outcome"] == "applied"
+    assert get_payment(client, key, p["id"])["state"] == "captured"
+    a._pos_paid["paid"] = True  # the device now reports the payment as authorized (refund lookup below)
+
+    refund = client.post("/v1/refunds", json={"payment_id": p["id"], "amount_minor": 20000}, headers=auth(key)).json()
+    assert refund["state"] == "pending"
+    assert calls[-1][1] == "/v1/payments/pay_POS1/refund"  # POS order resolved to the Razorpay payment id
+    assert calls[-2][1] == "/v1/orders/order_POS1"
+
+    done = json.dumps({"event": "refund.processed", "payload": {"refund": {"entity": {
+        "id": "rfnd_1", "receipt": refund["id"], "status": "processed"}}}}).encode()
+    out = client.post("/v1/providers/razorpay/webhook", content=done, headers={**rzp_sig(done), "x-razorpay-event-id": "evt_r1"})
+    assert out.json()["outcome"] == "applied"
+    assert get_payment(client, key, p["id"])["state"] == "partially_refunded"
+
+
+def test_razorpay_pos_poll_reconciles_without_webhook(client, tenant, monkeypatch):
+    """If the webhook cannot reach the server, polling the payment (which the app does every 2s) still
+    learns the tap happened, via Razorpay's fetch-order fallback."""
+    monkeypatch.setattr(get_settings(), "provider_mode", "live")
+    monkeypatch.setattr(get_settings(), "razorpay_pos_enabled", True)
+    calls: list = []
+    a = razorpay_pos_adapter(calls)
+    install_adapter(a)
+    key = tenant["secret_key"]
+    m = make_merchant(client, key, "IN", pos_device_id="device_123")
+    p = pay(client, key, m["id"], 50000, "INR", "card_tap").json()
+    a._pos_paid["paid"] = True  # customer taps on the device; no webhook ever arrives
+    got = get_payment(client, key, p["id"])
+    assert got["state"] == "captured"
+    assert calls[-1][1] == "/v1/orders/order_POS1"  # the reconcile poll, not a webhook
+    assert got["ledger_balance"]["provider_receivable"] == 50000
+
+
+def test_razorpay_pos_cancel_closes_the_device_checkout(client, tenant, monkeypatch):
+    monkeypatch.setattr(get_settings(), "provider_mode", "live")
+    monkeypatch.setattr(get_settings(), "razorpay_pos_enabled", True)
+    calls: list = []
+    a = razorpay_pos_adapter(calls)
+    install_adapter(a)
+    key = tenant["secret_key"]
+    m = make_merchant(client, key, "IN", pos_device_id="device_123")
+    p = pay(client, key, m["id"], 10000, "INR", "card_tap").json()
+    assert client.post(f"/v1/payments/{p['id']}/cancel", headers=auth(key)).json()["state"] == "cancelled"
+    _, path, sent, headers = calls[-1]
+    assert path == "/v1/devices/activity" and sent == {"device_id": "device_123", "action": "close_checkout"}
+    assert headers["authorization"] == a._key_only_basic
+
+
+def test_razorpay_pos_needs_a_device_and_a_rupee(client, tenant, monkeypatch):
+    monkeypatch.setattr(get_settings(), "provider_mode", "live")
+    monkeypatch.setattr(get_settings(), "razorpay_pos_enabled", True)
+    install_adapter(razorpay_pos_adapter([]))  # no default device configured on the adapter
+    key = tenant["secret_key"]
+    m = make_merchant(client, key, "IN")  # and none on the merchant either
+    r = pay(client, key, m["id"], 10000, "INR", "card_tap")
+    assert r.status_code == 502 and "POS device is not configured" in r.json()["error"]["message"]
+
+    m2 = make_merchant(client, key, "IN", pos_device_id="device_123")
+    assert pay(client, key, m2["id"], 50, "INR", "card_tap").status_code == 502  # below the 100 paise minimum
 
 
 def test_connection_token_returns_secret_and_location(client, tenant, monkeypatch):

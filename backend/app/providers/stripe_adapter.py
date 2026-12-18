@@ -50,7 +50,10 @@ class StripeAdapter:
             resp = self.client.post(f"{self.api_base}{path}", data=data, headers=headers)
         except httpx.HTTPError as exc:
             raise ProviderError(f"stripe unreachable: {exc}") from exc
-        body = resp.json() if resp.content else {}
+        try:
+            body = resp.json() if resp.content else {}
+        except ValueError:  # a proxy/gateway error page, not JSON: report the status line below, not a 500
+            body = {}
         if resp.status_code >= 400:
             message = (body.get("error") or {}).get("message", resp.text[:200])
             raise ProviderError(f"stripe {resp.status_code}: {message}")
@@ -68,9 +71,12 @@ class StripeAdapter:
         if data.reference:
             form["metadata[reference]"] = data.reference
         body = self._post("/v1/payment_intents", form, data.merchant_account_id, idem=data.payment_id)
-        return ProviderPayment(body["id"], body.get("client_secret"), {"type": "collect_tap", "sdk": "stripe_terminal"})
+        # Test keys get the SDK's simulated reader, so manual testing needs no physical card or eligible phone.
+        simulated = self.secret_key.startswith("sk_test_")
+        return ProviderPayment(body["id"], body.get("client_secret"),
+                               {"type": "collect_tap", "sdk": "stripe_terminal", "simulated": simulated})
 
-    def cancel(self, provider_ref: str, merchant_account_id: str | None) -> None:
+    def cancel(self, provider_ref: str, merchant_account_id: str | None, device_id: str | None = None) -> None:
         self._post(f"/v1/payment_intents/{provider_ref}/cancel", {}, merchant_account_id)
 
     def refund(self, data: RefundInput) -> ProviderRefund:

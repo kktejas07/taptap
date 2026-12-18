@@ -48,6 +48,25 @@ class Settings(BaseSettings):
     # Push notifications go through Expo's push service. Turn off with TAPPAY_PUSH_ENABLED=false.
     push_enabled: bool = True
     push_url: str = "https://exp.host/--/api/v2/push/send"
+    # SMS and WhatsApp alerts use a generic HTTPS gateway per channel: POST json {"to","from","text"}
+    # with Authorization: Bearer <key>. Point these at your SMS/WhatsApp provider's API (or a small bridge
+    # service you control); empty = that channel stays off and alerts simply skip it. See app/alerts.py.
+    sms_url: str = ""
+    sms_api_key: str = ""
+    sms_from: str = ""       # sender id/number your gateway sends from
+    whatsapp_url: str = ""
+    whatsapp_api_key: str = ""
+    whatsapp_from: str = ""  # WhatsApp sender number (template approval lives on your provider side)
+    # Superadmin channel switches for payment alerts (Gateways screen). These gate alert sending only;
+    # sign-in codes, receipts and daily summaries are unaffected. Default on; a channel also needs its
+    # gateway configured above before anything is sent on it.
+    email_alerts_enabled: bool = True
+    sms_alerts_enabled: bool = True
+    whatsapp_alerts_enabled: bool = True
+    push_alerts_enabled: bool = True
+    # Fernet key encrypting gateway keys saved from the superadmin Gateways screen (generate with
+    # cryptography.fernet.Fernet.generate_key()). Empty = keys stay environment-only and the screen is read-only.
+    settings_encryption_key: str = ""
     # The daily summary email covers the previous UTC day and is sent after this hour (UTC).
     daily_summary_hour_utc: int = 3
 
@@ -66,6 +85,12 @@ class Settings(BaseSettings):
     # Razorpay Route: money is collected in our Razorpay account, then moved to each shop's linked account,
     # which Razorpay settles to the shop's bank or UPI ID. Off until Route is enabled on the Razorpay account.
     razorpay_route: bool = False
+    # Razorpay POS (card tap in India): create an order, push the checkout to the shop's POS device, and the
+    # customer taps their card on that device. Wireless Push mode; the wired gateway (localhost:8080 on the
+    # billing machine) is not used. Off until the shop has a POS account and device with the Razorpay POS app.
+    razorpay_pos_enabled: bool = False
+    razorpay_pos_device_id: str = ""  # default device when a merchant has none of its own (single-shop pilot)
+    razorpay_pos_store_id: str = ""  # optional in Wireless Push; mandatory for Wired
     phonepe_env: str = "sandbox"  # sandbox | production
     phonepe_client_id: str = ""
     phonepe_client_version: str = ""

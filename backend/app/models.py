@@ -133,6 +133,9 @@ class Merchant(Base):
     route_status: Mapped[str | None] = mapped_column(String(24), nullable=True)  # Razorpay Route linked account: created | activated | ...
     # Stripe Terminal location (tml_...) the phone reads cards under; create it in the Stripe dashboard
     terminal_location_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Razorpay POS device (and store) card taps are pushed to in India; issued by the Razorpay POS Integrations team
+    pos_device_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    pos_store_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     kyc_status: Mapped[str] = mapped_column(String(20), default="pending")
     # Shared with other shop owners; a new merchant created with it is recorded as referred by this one
     referral_code: Mapped[str] = mapped_column(String(12), unique=True, default=lambda: "TAP" + uuid.uuid4().hex[:7].upper())
@@ -157,6 +160,17 @@ class Merchant(Base):
     gst_rate_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # None/active | suspended | closed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PlatformSetting(Base):
+    """One superadmin-saved setting (gateway keys from the Gateways screen). Values are Fernet-encrypted
+    at rest and never returned by the API; absence of a row means the server environment value applies."""
+
+    __tablename__ = "platform_settings"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_by: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class Payment(Base):

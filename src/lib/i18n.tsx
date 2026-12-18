@@ -26,7 +26,7 @@ const en: Dict = {
   exportReady: 'Export ready.', gstInvoice: 'Open GST invoice',
   pushTitle: 'Alerts on this phone', pushSub: 'For example "₹1,250 received"', pushOn: 'Alerts are on for this phone.', pushDenied: 'Allowed in phone settings? Alerts are blocked for Tap Tap.',
   pushNoProject: 'Alerts need the full app build. They are not available in this preview.', pushWeb: 'Alerts work in the phone app.',
-  payment_sound: 'Sound when a payment arrives', declined: 'Declined payments', needs_review: 'Payments that need a check', daily_summary: 'Daily summary email', news: 'Tips and product news',
+  payment_sound: 'Sound when a payment arrives', paid: 'Payment received alerts', declined: 'Declined payments', needs_review: 'Payments that need a check', refunds: 'Refund alerts', daily_summary: 'Daily summary email', news: 'Tips and product news',
 };
 const hi: Dict = {
   amountToCollect: 'वसूली की राशि', charge: 'वसूल करें', enterAmount: 'राशि दर्ज करें', today: 'आज', payments: 'भुगतान', settings: 'सेटिंग',

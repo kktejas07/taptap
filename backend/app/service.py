@@ -5,13 +5,14 @@ event log, the ledger and the outbound webhooks stay consistent.
 """
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import ledger, limits, push, settlement, states, webhooks_out
+from . import alerts, ledger, limits, push, settlement, states, webhooks_out
 from .config import get_settings
 from .errors import ApiError
 from .models import Merchant, Payment, PaymentEvent, ProviderEvent, Refund, utcnow
@@ -69,12 +70,14 @@ def create_payment(db: Session, merchant: Merchant, *, amount_minor: int, curren
     try:
         result = adapter.create_payment(CreatePaymentInput(
             payment_id=payment.id, merchant_account_id=merchant.provider_account_id, amount_minor=amount_minor,
-            currency=currency, method=method, reference=reference))
+            currency=currency, method=method, reference=reference,
+            device_id=merchant.pos_device_id, store_id=merchant.pos_store_id, merchant_name=merchant.name))
     except ProviderError as exc:
         payment.state, payment.failure_reason = states.DECLINED, str(exc)[:300]
         record(db, payment, "provider_error", {"message": str(exc)[:300]})
         _emit(db, payment, "payment.declined")
         db.commit()
+        alerts.notify_payment(db, payment, "declined")
         raise ApiError(502, "provider_error", str(exc)) from exc
 
     payment.provider_ref, payment.client_token, payment.next_action = result.provider_ref, result.client_token, result.next_action
@@ -85,11 +88,37 @@ def create_payment(db: Session, merchant: Merchant, *, amount_minor: int, curren
     return payment, True
 
 
+_pos_poll_at: dict[str, float] = {}  # payment id -> last Razorpay POS poll (docs: poll the order every 10s)
+
+
+def reconcile_pos_payment(db: Session, payment: Payment) -> bool:
+    """Razorpay POS payments can also be learned by polling the order, not only by webhook (a webhook that
+    cannot reach the server must not leave a paid bill showing as waiting). Best effort, throttled to 10s."""
+    if payment.provider != "razorpay" or payment.method != "card_tap" or not (payment.provider_ref or "").startswith("order_"):
+        return False
+    if payment.state not in (states.CREATED, states.REQUIRES_ACTION):
+        return False
+    now = time.monotonic()
+    if now - _pos_poll_at.get(payment.id, 0) < 10:
+        return False
+    _pos_poll_at[payment.id] = now
+    try:
+        paid = get_adapter("razorpay").pos_payment_paid(payment.provider_ref)
+    except ProviderError:
+        return False
+    if not paid:
+        return False
+    apply_event(db, "razorpay", NormalizedEvent(f"pos-poll:{payment.provider_ref}", "payment.captured",
+                                                provider_ref=payment.provider_ref))
+    return True
+
+
 def cancel_payment(db: Session, payment: Payment) -> Payment:
     if payment.state not in (states.CREATED, states.REQUIRES_ACTION, states.AUTHORIZED):
         raise ApiError(409, "invalid_state", f"A {payment.state} payment cannot be cancelled")
     try:
-        get_adapter(payment.provider).cancel(payment.provider_ref or "", payment.merchant.provider_account_id)
+        get_adapter(payment.provider).cancel(payment.provider_ref or "", payment.merchant.provider_account_id,
+                                             device_id=payment.merchant.pos_device_id)
     except ProviderError as exc:
         raise ApiError(502, "provider_error", str(exc)) from exc
     payment.state = states.CANCELLED
@@ -137,6 +166,8 @@ def apply_event(db: Session, provider: str, event: NormalizedEvent) -> str:
         record(db, payment, "late_capture", {"state_was": payment.state})
         _emit(db, payment, "payment.needs_review")
         db.commit()
+        push.payment_needs_review(db, payment)
+        alerts.notify_payment(db, payment, "needs_review")
         return "needs_review"
     if payment.state == target:
         db.commit()
@@ -157,8 +188,10 @@ def apply_event(db: Session, provider: str, event: NormalizedEvent) -> str:
     if target == states.CAPTURED:
         settlement.after_capture(db, payment, get_settings().platform_fee_bps)
         push.payment_paid(db, payment)
+        alerts.notify_payment(db, payment, "captured")
     elif target == states.DECLINED and payment.method != "taptap":
         push.payment_declined(db, payment)
+        alerts.notify_payment(db, payment, "declined")
     return "applied"
 
 
@@ -184,6 +217,7 @@ def create_refund(db: Session, payment: Payment, amount_minor: int | None, reaso
         refund.state = "failed"
         record(db, payment, "refund_failed", {"refund_id": refund.id, "message": str(exc)[:300]})
         db.commit()
+        alerts.notify_refund(db, payment, refund, "refund_failed")
         raise ApiError(502, "provider_error", str(exc)) from exc
 
     refund.provider_ref = result.provider_ref
@@ -193,6 +227,10 @@ def create_refund(db: Session, payment: Payment, amount_minor: int | None, reaso
     elif result.state == "failed":
         refund.state = "failed"
     db.commit()
+    if refund.state == "succeeded":
+        alerts.notify_refund(db, payment, refund, "refund_succeeded")
+    elif refund.state == "failed":
+        alerts.notify_refund(db, payment, refund, "refund_failed")
     return refund
 
 
@@ -223,6 +261,7 @@ def _apply_refund_event(db: Session, event: NormalizedEvent) -> str:
         record(db, payment, "refund_failed", {"refund_id": refund.id})
         webhooks_out.emit(db, payment.merchant.tenant_id, "refund.failed", refund_dict(refund))
     db.commit()
+    alerts.notify_refund(db, payment, refund, "refund_succeeded" if refund.state == "succeeded" else "refund_failed")
     return "applied"
 
 
@@ -238,7 +277,8 @@ def expire_stale(db: Session, now: datetime | None = None) -> int:
     expired = 0
     for payment in stale:
         try:
-            get_adapter(payment.provider).cancel(payment.provider_ref or "", payment.merchant.provider_account_id)
+            get_adapter(payment.provider).cancel(payment.provider_ref or "", payment.merchant.provider_account_id,
+                                                 device_id=payment.merchant.pos_device_id)
         except ProviderError:
             continue
         payment.state = states.CANCELLED

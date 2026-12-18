@@ -1,10 +1,20 @@
-"""Razorpay adapter for UPI QR (India).
+"""Razorpay adapter for UPI QR and POS card tap (India).
 
-Flow: create a single-use, fixed-amount UPI QR code (POST /v1/payments/qr_codes, HTTP Basic auth with
+UPI QR flow: create a single-use, fixed-amount UPI QR code (POST /v1/payments/qr_codes, HTTP Basic auth with
 key_id:key_secret). The customer pays by scanning it; Razorpay sends `qr_code.credited` to our webhook.
 Refunds go to POST /v1/payments/{pay_id}/refund and need the Razorpay *payment* id, which we do not store, so
-we look it up from the QR code (GET /v1/payments/qr_codes/{qr_id}/payments) at refund time.
+we look it up from the QR code (GET /v1/payments/qr_codes/{qr_id}/payments) at refund time, or from a POS
+order (GET /v1/orders/{order_id}?expand[]=payments) for card tap.
 Cancel closes the QR (POST /v1/payments/qr_codes/{qr_id}/close).
+
+Card tap flow (Razorpay POS Unified APIs, Wireless Push): create an order (POST /v1/orders), push an
+`initiate_checkout` device activity to the shop's POS device (POST /v1/devices/activity, authenticated with
+the key id only), and the customer taps their card on that device — not on the phone running Tap Tap.
+`payment.authorized` (card) or `payment.captured` (UPI) webhooks mark the payment paid; a failed attempt
+is not final while the checkout is open, so it is ignored and the customer can retry on the device.
+Cancelling closes the checkout (POST /v1/devices/activity with action `close_checkout`).
+These shapes are verified from Razorpay's POS docs (Create an Order, Initiate/Close Checkout, Fetch an
+Order With Payments, Payments webhooks); the wired gateway (localhost:8080) flow is not used.
 
 Verified from Razorpay's docs: QR entity fields (type upi_qr, usage, fixed_amount, payment_amount in paise,
 close_by, notes), the refund endpoint and body (amount, speed, notes, receipt; receipt acts as an idempotency
@@ -43,12 +53,14 @@ REFUND_STATE = {"processed": "succeeded", "pending": "pending", "failed": "faile
 
 class RazorpayAdapter:
     name = "razorpay"
-    methods = frozenset({"upi_qr"})
+    methods = frozenset({"upi_qr", "card_tap"})
 
     def __init__(self, key_id: str, key_secret: str, webhook_secret: str, api_base: str = API,
-                 client: httpx.Client | None = None, route: bool = False):
+                 client: httpx.Client | None = None, route: bool = False,
+                 pos_device_id: str = "", pos_store_id: str = ""):
         self.key_id, self.key_secret, self.webhook_secret = key_id, key_secret, webhook_secret
         self.route = route  # Route: collect on our account, then transfer; never act "as" the linked account
+        self.pos_device_id, self.pos_store_id = pos_device_id, pos_store_id  # defaults; a merchant's own device wins
         self.api_base = api_base.rstrip("/")
         self.client = client or httpx.Client(timeout=15)
 
@@ -58,18 +70,23 @@ class RazorpayAdapter:
 
     # ---- HTTP -------------------------------------------------------------------------------
     def _request(self, method: str, path: str, merchant_account_id: str | None, payload: dict | None = None,
-                 idempotency_key: str | None = None) -> dict:
+                 idempotency_key: str | None = None, params: dict | None = None, key_only: bool = False) -> dict:
         headers = {}
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         if merchant_account_id and not self.route:  # Razorpay Route / partner: act on behalf of a linked account
             headers["X-Razorpay-Account"] = merchant_account_id
+        # Device Activity (initiate/close checkout) authenticates with the key id and an empty password.
+        auth = (self.key_id, "") if key_only else (self.key_id, self.key_secret)
         try:
-            resp = self.client.request(method, f"{self.api_base}{path}", json=payload,
-                                       auth=(self.key_id, self.key_secret), headers=headers)
+            resp = self.client.request(method, f"{self.api_base}{path}", json=payload, params=params,
+                                       auth=auth, headers=headers)
         except httpx.HTTPError as exc:
             raise ProviderError(f"razorpay unreachable: {exc}") from exc
-        body = resp.json() if resp.content else {}
+        try:
+            body = resp.json() if resp.content else {}
+        except ValueError:  # a proxy/gateway error page, not JSON: report the status line below, not a 500
+            body = {}
         if resp.status_code >= 400:
             err = (body.get("error") or {}) if isinstance(body, dict) else {}
             raise ProviderError(f"razorpay {resp.status_code}: {err.get('description') or resp.text[:200]}")
@@ -77,6 +94,8 @@ class RazorpayAdapter:
 
     # ---- Adapter interface ------------------------------------------------------------------
     def create_payment(self, data: CreatePaymentInput) -> ProviderPayment:
+        if data.method == "card_tap":
+            return self._create_pos_payment(data)
         if data.method != "upi_qr":
             raise ProviderError(f"razorpay does not support method {data.method}")
         if data.currency.upper() != "INR":
@@ -99,6 +118,58 @@ class RazorpayAdapter:
         action = {"type": "show_qr", "intent_url": content, "qr_data": content, "image_url": body.get("image_url")}
         return ProviderPayment(body["id"], None, action)
 
+    # ---- POS card tap (Wireless Push) ---------------------------------------------------------
+    # The customer taps on the shop's Razorpay POS device, never on the phone running Tap Tap: this phone only
+    # creates the payment here and shows a waiting screen while the device takes the card.
+    def _create_pos_payment(self, data: CreatePaymentInput) -> ProviderPayment:
+        if data.currency.upper() != "INR":
+            raise ProviderError("razorpay POS supports INR only")
+        if data.amount_minor < MIN_AMOUNT_PAISE:
+            raise ProviderError("razorpay minimum amount is 100 paise")
+        device_id = data.device_id or self.pos_device_id or None
+        if not device_id:
+            raise ProviderError("razorpay POS device is not configured for this shop")
+        order = self._request("POST", "/v1/orders", None, {
+            "amount": data.amount_minor,
+            "currency": "INR",
+            "receipt": data.payment_id[-40:],  # Razorpay caps receipt at 40 characters
+            "notes": {"payment_id": data.payment_id},
+        })
+        order_id = order["id"]
+        activity: dict = {
+            "device_id": device_id,
+            "action": "initiate_checkout",
+            "notes": {"payment_id": data.payment_id},
+            "initiate_checkout": {
+                "name": data.merchant_name or "Tap Tap",
+                "amount": data.amount_minor,
+                "currency": "INR",
+                "description": data.reference or data.payment_id,
+                "type": "in_person",
+                "order_id": order_id,
+                "prefill": {"method": "card"},
+            },
+        }
+        store_id = data.store_id or self.pos_store_id or None
+        if store_id:  # optional for Wireless Push; sent when the account has one
+            activity["store_id"] = store_id
+        self._request("POST", "/v1/devices/activity", None, activity, key_only=True)
+        action = {"type": "show_pos_tap", "sdk": "razorpay_pos", "order_id": order_id, "device_id": device_id}
+        return ProviderPayment(order_id, None, action)
+
+    def pos_payment_paid(self, order_id: str) -> bool:
+        """Poll a POS order (Razorpay's documented fallback to webhooks): paid once a card payment is
+        authorized or a UPI payment is captured on it."""
+        body = self._request("GET", f"/v1/orders/{order_id}", None, params={"expand[]": "payments"})
+        items = ((body.get("payments") or {}).get("items")) or []
+        return any(i.get("status") in ("authorized", "captured") for i in items)
+
+    def _close_pos_checkout(self, device_id: str | None) -> None:
+        if not device_id:
+            raise ProviderError("razorpay POS device is not configured for this shop")
+        self._request("POST", "/v1/devices/activity", None,
+                      {"device_id": device_id, "action": "close_checkout"}, key_only=True)
+
     # ---- Route (linked accounts and transfers) -----------------------------------------------
     # Composite create (POST /v2/accounts with the settlement destination) is verified from Razorpay's docs:
     # type route, tnc_accepted, reference_id, legal_business_name (4-200 chars), business_type, one settlement
@@ -116,8 +187,10 @@ class RazorpayAdapter:
         items = body.get("items") or []
         return (items[0] if items else body).get("id", "")
 
-    def cancel(self, provider_ref: str, merchant_account_id: str | None) -> None:
-        if provider_ref:
+    def cancel(self, provider_ref: str, merchant_account_id: str | None, device_id: str | None = None) -> None:
+        if provider_ref.startswith("order_"):  # POS checkout: Razorpay closes the latest open checkout on the device
+            self._close_pos_checkout(device_id or self.pos_device_id or None)
+        elif provider_ref:
             self._request("POST", f"/v1/payments/qr_codes/{provider_ref}/close", merchant_account_id)
 
     def refund(self, data: RefundInput) -> ProviderRefund:
@@ -136,6 +209,14 @@ class RazorpayAdapter:
     def _razorpay_payment_id(self, provider_ref: str, merchant_account_id: str | None) -> str:
         if provider_ref.startswith("pay_"):
             return provider_ref
+        if provider_ref.startswith("order_"):  # POS: the order holds the card payment (authorized until batch clearing)
+            body = self._request("GET", f"/v1/orders/{provider_ref}", merchant_account_id,
+                                 params={"expand[]": "payments"})
+            items = ((body.get("payments") or {}).get("items")) or []
+            for item in items:
+                if item.get("status") in ("captured", "authorized"):
+                    return item["id"]
+            raise ProviderError("razorpay: no paid payment found for this POS order")
         body = self._request("GET", f"/v1/payments/qr_codes/{provider_ref}/payments", merchant_account_id)
         for item in body.get("items", []):
             if item.get("status") == "captured":
@@ -143,7 +224,7 @@ class RazorpayAdapter:
         raise ProviderError("razorpay: no captured payment found for this QR code")
 
     def connection_token(self, merchant_account_id: str | None) -> str:
-        raise ProviderError("razorpay has no terminal connection tokens")
+        raise ProviderError("razorpay POS has no terminal connection tokens; the card is tapped on the POS device")
 
     def parse_webhook(self, headers: Mapping[str, str], body: bytes) -> NormalizedEvent:
         self._verify_signature(headers.get("x-razorpay-signature", ""), body)
@@ -159,6 +240,25 @@ class RazorpayAdapter:
                 return NormalizedEvent(event_id, "ignored")
             return NormalizedEvent(event_id, "payment.captured", payment_id=(qr.get("notes") or {}).get("payment_id"),
                                    provider_ref=qr.get("id"))
+        if name in ("payment.authorized", "payment.captured", "payment.failed"):
+            pay = (payload.get("payment") or {}).get("entity") or {}
+            # POS payments carry the store (and, on the device, the device id); online checkout payments do not.
+            is_pos = bool(pay.get("store_id") or pay.get("store") or pay.get("device_id"))
+            notes = pay.get("notes") if isinstance(pay.get("notes"), dict) else {}
+            payment_id = notes.get("payment_id")
+            if name == "payment.failed":
+                # Not final while the POS checkout is open: the customer can retry on the device.
+                return NormalizedEvent(event_id, "ignored")
+            if name == "payment.authorized" and not is_pos:
+                return NormalizedEvent(event_id, "ignored")  # online checkout authorizes before capture; not used here
+            if name == "payment.captured" and not (is_pos or payment_id):
+                return NormalizedEvent(event_id, "ignored")
+            if pay.get("status") == "failed":
+                return NormalizedEvent(event_id, "ignored")
+            # provider_ref is our stored POS order id (or QR id from qr_code.credited), so the service finds the
+            # payment even though the webhook's payment notes do not carry our payment id.
+            return NormalizedEvent(event_id, "payment.captured", payment_id=payment_id,
+                                   provider_ref=pay.get("order_id"))
         if name in ("refund.processed", "refund.failed"):
             ref = (payload.get("refund") or {}).get("entity") or {}
             kind = "refund.succeeded" if name == "refund.processed" else "refund.failed"

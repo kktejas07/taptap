@@ -34,7 +34,7 @@ class MockAdapter:
         )
         return ProviderPayment(ref, None, {"type": "show_qr", "intent_url": intent})
 
-    def cancel(self, provider_ref: str, merchant_account_id: str | None) -> None:
+    def cancel(self, provider_ref: str, merchant_account_id: str | None, device_id: str | None = None) -> None:
         return None
 
     def refund(self, data: RefundInput) -> ProviderRefund:

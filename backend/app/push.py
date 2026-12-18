@@ -66,7 +66,9 @@ def _post(messages: list[dict]) -> None:
 
 
 def _send(tokens: list[str], title: str, body: str, data: dict | None = None) -> int:
-    if not tokens or not get_settings().push_enabled:
+    from . import gateway_settings  # superadmin push switch (Gateways screen), on top of the env switch
+
+    if not tokens or not get_settings().push_enabled or not gateway_settings.effective()["push_alerts_enabled"]:
         return 0
     messages = [{"to": t, "title": title, "body": body, "sound": "default", "data": data or {}} for t in tokens]
     threading.Thread(target=_post, args=(messages,), daemon=True).start()
@@ -92,6 +94,12 @@ def payment_paid(db: Session, payment: Payment) -> int:
 def payment_declined(db: Session, payment: Payment) -> int:
     return _send(_shop_tokens(db, payment.merchant), "Payment not completed",
                  f"{money(payment.amount_minor, payment.currency)} was declined", {"payment_id": payment.id, "type": "declined"})
+
+
+def payment_needs_review(db: Session, payment: Payment) -> int:
+    return _send(_shop_tokens(db, payment.merchant), "Payment needs a check",
+                 f"{money(payment.amount_minor, payment.currency)} arrived after the bill closed. Please check in the app",
+                 {"payment_id": payment.id, "type": "needs_review"})
 
 
 def approval_requested(db: Session, payment: Payment) -> int:

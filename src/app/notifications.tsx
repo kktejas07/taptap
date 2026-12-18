@@ -7,7 +7,9 @@ import { Toggle, form } from '../lib/ui';
 
 const ITEMS: [string, string][] = [
   ['payment_sound', 'A short tone and the amount on screen'],
+  ['paid', 'Tell me when a payment succeeds (push, email, SMS, WhatsApp)'],
   ['declined', 'Tell me when a payment fails'],
+  ['refunds', 'Tell me when a refund completes or fails'],
   ['needs_review', 'Money that arrived after a cancel'],
   ['daily_summary', 'Sales, refunds and net for the day, by email'],
   ['news', 'A few times a month at most'],
