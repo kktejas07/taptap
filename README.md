@@ -142,6 +142,7 @@ The web build stores the device token in the browser's local storage; phones use
 - Backend: automated tests, run on SQLite and on PostgreSQL 16.
 - Web app, in a headless browser against the API in mock mode: sign in with an emailed code, shop and bank setup, a sale, refund, owner PIN, staff charge limit, a second phone joining with a code and being removed, notifications, profile, sales by day, help, terms, delete account, and the landing page.
 - App: TypeScript check, lint, Android and web bundles.
+- Android release build in an Android 9 emulator against the API in mock mode: sign in, a UPI QR payment, a refund.
 
 Not verified: real Razorpay, PhonePe, Stripe or Postal calls (tested against mocked HTTP only), the app on a physical phone, and card tap.
 
