@@ -117,7 +117,7 @@ shop opens the scan screen.
 
 On an Android build, while a UPI QR is on screen the shop's phone also answers NFC taps with the same UPI link
 (`modules/upi-tap`, a small native module that behaves like a read-only NFC tag). A customer could then tap their Android
-phone instead of scanning. This has never been compiled or run on a device. NPCI only certifies bank-issued NFC tags, so
+phone instead of scanning. It compiles in the Android build, but has never been run on a device. NPCI only certifies bank-issued NFC tags, so
 PhonePe, Google Pay and other apps may ignore the tap. The QR always stays on screen, and nothing changes on iPhone, the web
 or Expo Go.
 
@@ -130,6 +130,9 @@ or Expo Go.
 ```bash
 npx eas-cli@latest build --platform android
 ```
+
+The Android app needs Android 8 or newer, because the Stripe Terminal library does (`minSdkVersion` in `app.json`).
+Steps for trying it on real phones: `docs/phone-test.md`.
 
 Card tap on the phone (Stripe) needs a native dev build (not Expo Go), a Stripe account with Terminal, and an NFC phone — see "Demo accounts and manual tap testing" above for Android, iPhone and the India/Razorpay POS paths.
 The web build stores the device token in the browser's local storage; phones use the OS keystore.
