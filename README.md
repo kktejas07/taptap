@@ -15,7 +15,7 @@ Take card taps and UPI payments on a phone, with no card machine.
 # API (mock provider, no keys needed)
 cd backend
 pip install -r requirements.txt
-python3 -m pytest                      # 43 tests
+python3 -m pytest
 uvicorn app.main:app --port 3000       # http://localhost:3000/docs
 python3 scripts/bootstrap.py --url http://localhost:3000 --admin-token dev-admin-token
 
@@ -49,11 +49,44 @@ Environment (set these in Dokploy, never in the repository):
 | `TAPPAY_POSTAL_URL`, `TAPPAY_POSTAL_API_KEY`, `TAPPAY_POSTAL_FROM` | Postal mail server. **Needed for sign-in**: owners sign in with a code sent by email. Also sends receipts. |
 | `TAPPAY_AUTH_DEV_CODES` | `true` returns the sign-in code in the API response so the app can be tried without a mail server. Test servers only: with it on, anyone can sign in as any email. |
 
-Tables are created on first start. Run one instance only: the unpaid-payment sweeper and webhook sender run inside the process.
+The database is created, or brought up to date, when the API starts (see "Database changes"). Run one instance only: the
+unpaid-payment sweeper, the webhook sender and the rate limit counts live inside the process.
 Health check: `GET /health`.
 
 **2. Web app** — build type Dockerfile, root `Dockerfile`, port **80**, build argument
 `EXPO_PUBLIC_API_URL=https://<your API address>`.
+
+### Database changes
+
+The schema is versioned with Alembic (`backend/migrations`). The API runs any missing migrations each time it starts, inside one
+transaction on PostgreSQL, so a failed step changes nothing and the API does not start. A database made by an older version, before
+migrations existed, is picked up as it is: the first migration adds what is missing and deletes nothing. Back up the database before
+deploying a new migration.
+
+After changing `backend/app/models.py`, run this in `backend/` and commit the file it writes:
+
+```bash
+TAPPAY_DATABASE_URL=sqlite:///./scratch.db alembic upgrade head
+TAPPAY_DATABASE_URL=sqlite:///./scratch.db alembic revision --autogenerate --rev-id 0002 -m "what changed"
+```
+
+Read the file before committing: a renamed column shows up as one dropped and one added, which would lose its data. A test fails if the
+models and the migrations disagree.
+
+### Rate limits
+
+| What | Limit |
+| --- | --- |
+| All requests with one key | 600 a minute (`TAPPAY_RATE_LIMIT_PER_KEY`, 0 = off) |
+| All requests from one address | 3000 a minute (`TAPPAY_RATE_LIMIT_PER_ADDRESS`, 0 = off) |
+| Wrong owner PINs (refunds, changing the PIN) | 5, then locked for up to 15 minutes |
+| Customer Tap Tap codes | 15 a minute per address and 30 a minute per shop |
+| Sign-in, join and phone codes, ID checks, admin token | small limits per address |
+
+A refused call gets HTTP 429 with `Retry-After`. Provider webhooks and `/health` are never refused. The limits need the caller's real
+address, so the container believes `X-Forwarded-For` only from a proxy on a private network, which is how Dokploy's Traefik reaches it.
+Set `FORWARDED_ALLOW_IPS` if your proxy has a public address. If a CDN such as Cloudflare sits in front, make Traefik trust the CDN's
+addresses too, otherwise all visitors count as the CDN.
 
 Provider webhooks: point Razorpay at `/v1/providers/razorpay/webhook` and Stripe at `/v1/providers/stripe/webhook`.
 
@@ -103,7 +136,7 @@ The web build stores the device token in the browser's local storage; phones use
 
 ## What has been verified
 
-- Backend: 95 automated tests, run on SQLite and on PostgreSQL 16.
+- Backend: automated tests, run on SQLite and on PostgreSQL 16.
 - Web app, in a headless browser against the API in mock mode: sign in with an emailed code, shop and bank setup, a sale, refund, owner PIN, staff charge limit, a second phone joining with a code and being removed, notifications, profile, sales by day, help, terms, delete account, and the landing page.
 - App: TypeScript check, lint, Android and web bundles.
 
@@ -111,7 +144,7 @@ Not verified: real Razorpay, PhonePe, Stripe or Postal calls (tested against moc
 
 ## Before taking real money
 
-Follow the "Going live: real payments" checklist below (env, webhook subscriptions, one test-mode tap per gateway). Add database migrations (Alembic), rate limiting, and backups before scale.
+Follow the "Going live: real payments" checklist below (env, webhook subscriptions, one test-mode tap per gateway). Set up database backups first.
 Not built yet: bank verification and payouts (these go through the payment provider's onboarding; only the last 4 digits of the account are kept).
 
 ## Alerts, app lock, languages, GST (new)
@@ -194,9 +227,9 @@ Live mode is a server setting, not an app build: with `TAPPAY_PROVIDER_MODE=live
 
 **2. Stripe** (merchants in Stripe-supported countries only; India is not one — see the Razorpay path): create a Terminal location in the Stripe Dashboard and put its `tml_...` id on the merchant (`terminal_location_id` at creation, or `--stripe-location-id` in `demo_accounts.py`). Add a webhook endpoint `https://<API>/v1/providers/stripe/webhook` subscribed to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`, `refund.created`, `refund.updated`, `refund.failed`. Ship a dev build (not Expo Go) on an eligible phone (Android 13+ NFC / iPhone XS+); for iPhone, Apple must first approve the Tap to Pay entitlement for this bundle id (see above). Verify credentials with `STRIPE_SECRET_KEY=sk_test_... python3 backend/scripts/stripe_smoke.py`, tap with test keys (the simulated reader needs no physical card), then swap in `sk_live_...`.
 
-**3. Razorpay** (India): `rzp_live_...` keys plus `TAPPAY_RAZORPAY_WEBHOOK_SECRET`; for card tap also a POS account/device with its `device_id` (per shop, or `TAPPAY_RAZORPAY_POS_DEVICE_ID` as fallback) and `TAPPAY_RAZORPAY_POS_ENABLED=true` — ask Razorpay POS support to turn test mode off on the device when you go live. Webhook `https://<API>/v1/providers/razorpay/webhook` subscribed to `payment.authorized`, `payment.captured`, `qr_code.credited`, `refund.processed`, `refund.failed`. Verify with `backend/scripts/razorpay_smoke.py` (UPI QR) and `backend/scripts/razorpay_pos_smoke.py` (POS tap on the device it pushes to) using test keys, plus one test-mode QR payment and POS tap through the app before live keys. If the webhook cannot reach your server yet (e.g. laptop testing), the app still completes: polling a POS payment reconciles it from Razorpay's order status. `TAPPAY_RAZORPAY_ROUTE=true` additionally settles each shop through its linked account (see below); without it, Razorpay settles the POS/UPI account directly.
+**3. Razorpay** (India): `rzp_live_...` keys plus `TAPPAY_RAZORPAY_WEBHOOK_SECRET`; for card tap also a POS account/device with its `device_id` (per shop, or `TAPPAY_RAZORPAY_POS_DEVICE_ID` as fallback) and `TAPPAY_RAZORPAY_POS_ENABLED=true` — ask Razorpay POS support to turn test mode off on the device when you go live. Webhook `https://<API>/v1/providers/razorpay/webhook` subscribed to `payment.authorized`, `payment.captured`, `qr_code.credited`, `refund.processed`, `refund.failed`. Verify with `backend/scripts/razorpay_smoke.py` (UPI QR) and `backend/scripts/razorpay_pos_smoke.py` (POS tap on the device it pushes to) using test keys, plus one test-mode POS tap through the app before live keys. **A UPI QR made with test keys cannot be paid**: Razorpay says only live-mode QR codes can be scanned ([FAQ](https://razorpay.com/docs/payments/qr-codes/faqs)), and UPI QR through the API is a feature you ask Razorpay support to switch on ([docs](https://razorpay.com/docs/api/qr-codes/create)). So test keys prove that QR codes can be created and closed, and the first full check is a real ₹1 payment with live keys: charge ₹1, pay it from your own UPI app, open the receipt, refund it in the app, and confirm both in the Razorpay dashboard. If the webhook cannot reach your server yet (e.g. laptop testing), the app still completes: polling a POS payment reconciles it from Razorpay's order status. `TAPPAY_RAZORPAY_ROUTE=true` additionally settles each shop through its linked account (see below); without it, Razorpay settles the POS/UPI account directly.
 
-**4. Shops:** each real shop must save payout details before its first charge (enforced in live mode too), and Stripe shops need their real `tml_...`. Roll out to one shop, take one small real tap, check the provider dashboard and the receipt, then open it up. Rollback is `TAPPAY_PROVIDER_MODE=mock` — in-flight provider webhooks are still processed, because they are verified per provider, not by mode. Still to add before scale (see "Before taking real money"): database migrations, rate limiting and backups.
+**4. Shops:** each real shop must save payout details before its first charge (enforced in live mode too), and Stripe shops need their real `tml_...`. Roll out to one shop, take one small real tap, check the provider dashboard and the receipt, then open it up. Rollback is `TAPPAY_PROVIDER_MODE=mock` — in-flight provider webhooks are still processed, because they are verified per provider, not by mode. Still to add: database backups.
 
 ## Settling shops with Razorpay Route
 
@@ -205,4 +238,4 @@ account; a PAN only for registered businesses). Each captured UPI payment is the
 and Razorpay settles it to the shop. If Razorpay refuses the account, nothing is saved. A failed transfer never
 undoes the payment; "Run audit" in the admin dashboard retries it. UPI settlement needs live keys and VPA settlements
 enabled by Razorpay (limit 1,00,000 per transfer). The transfer and refund-reversal calls are not verified against the
-real API yet: run one test-mode payment first (`backend/scripts/razorpay_smoke.py`).
+real API yet: check them with the ₹1 live payment described above, on one shop, before switching Route on for others.

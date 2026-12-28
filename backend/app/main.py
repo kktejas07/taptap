@@ -12,15 +12,16 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import settlement, accounts, admin, alerts, email_templates, invoices, ledger, limits, mailer, push, service, summary, wallet, webhooks_out
+from . import settlement, accounts, admin, alerts, email_templates, invoices, ledger, limits, mailer, migrate, push, service, summary, wallet, webhooks_out
 from .auth import Principal, issue_key, merchant_for, require_principal, require_secret
 from .config import get_settings
-from .db import SessionLocal, engine, ensure_columns, get_db, relax_not_null
+from .db import SessionLocal, engine, get_db
 from .errors import ApiError
 from sqlalchemy import func
 
-from .models import Base, Feedback, Merchant, Payment, PaymentEvent, Refund, Tenant, WebhookEndpoint
+from .models import Feedback, Merchant, Payment, PaymentEvent, Refund, Tenant, WebhookEndpoint
 from .providers import get_adapter
+from .ratelimit import RateLimitMiddleware, rate_limit
 from .providers.base import ProviderError, WebhookVerificationError
 from .schemas import (
     FeedbackCreate,
@@ -58,13 +59,11 @@ async def lifespan(_: FastAPI):
     settings = get_settings()
     if not settings.database_url.startswith("sqlite") and settings.admin_token == "dev-admin-token":
         raise RuntimeError("Set TAPPAY_ADMIN_TOKEN to a long random value before running against a real database")
-    Base.metadata.create_all(engine)  # creates missing tables
-    ensure_columns(engine, Base.metadata)  # adds new nullable columns to existing tables
+    migrate.upgrade(engine)
     from . import gateway_settings as _gw  # saved Gateways-screen keys override the environment from boot
 
     with SessionLocal() as _db:
         _gw.load(_db)
-    relax_not_null(engine, Base.metadata)  # columns that may now be empty
     task = asyncio.create_task(_webhook_worker()) if get_settings().run_webhook_worker else None
     yield
     if task:
@@ -74,6 +73,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Tap-to-Pay Platform API", version="0.1.0", lifespan=lifespan)
 
 
+app.add_middleware(RateLimitMiddleware)  # added before CORS, so a refusal still carries the CORS headers
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 _origins = [o.strip() for o in get_settings().cors_origin.split(",") if o.strip()]
 if _origins:
@@ -90,7 +90,8 @@ app.include_router(push.router)
 
 @app.exception_handler(ApiError)
 async def api_error_handler(_: Request, exc: ApiError):
-    return JSONResponse(status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message}})
+    return JSONResponse(status_code=exc.status, headers=exc.headers,
+                        content={"error": {"code": exc.code, "message": exc.message}})
 
 
 @app.get("/health")
@@ -108,8 +109,9 @@ def health():
 
 # ---- Admin bootstrap ---------------------------------------------------------------------------
 @app.post("/v1/admin/tenants", status_code=201)
-def create_tenant(body: TenantCreate, x_admin_token: str = Header(default=""), db: Session = Depends(get_db)):
-    if not hmac.compare_digest(x_admin_token, get_settings().admin_token):
+def create_tenant(body: TenantCreate, request: Request, x_admin_token: str = Header(default=""), db: Session = Depends(get_db)):
+    rate_limit(request, "admin_token", 20, 60)
+    if not hmac.compare_digest(x_admin_token.encode(), get_settings().admin_token.encode()):
         raise ApiError(401, "unauthorized", "Bad admin token")
     tenant = Tenant(name=body.name, type=body.type)
     db.add(tenant)
@@ -370,8 +372,8 @@ def create_refund(body: RefundCreate, background: BackgroundTasks, p: Principal 
                   db: Session = Depends(get_db)):
     if p.is_owner:
         user = accounts.current_user(db, p)
-        if user.pin_hash and not (body.pin and accounts.pin_matches(user.pin_hash, body.pin)):
-            raise ApiError(403, "wrong_pin", "Enter your owner PIN to refund")
+        if user.pin_hash:
+            accounts.check_pin(user, body.pin, "Enter your owner PIN to refund")
     refund = service.create_refund(db, _owned_payment(db, p, body.payment_id), body.amount_minor, body.reason)
     background.add_task(_deliver_now)
     return refund_dict(refund)

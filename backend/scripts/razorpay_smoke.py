@@ -3,6 +3,9 @@
     export RZP_KEY_ID=rzp_test_...  RZP_KEY_SECRET=...
     python3 scripts/razorpay_smoke.py
 
+This checks the keys and that QR codes can be created and closed. It cannot check a payment: Razorpay only lets
+customers scan QR codes made with live keys. See "Going live" in the README for the first Rs 1 payment.
+
 Refuses live keys. Paste the output back to Claude if anything looks wrong.
 """
 import json

@@ -4,7 +4,7 @@ import json
 import pytest
 from helpers import auth
 
-from app import accounts, kyc
+from app import kyc
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import AgentCase
@@ -24,7 +24,6 @@ def setup(monkeypatch):
     monkeypatch.setattr(s, "admin_emails", "boss@example.com")
     monkeypatch.setattr(s, "doc_check_enabled", True)
     monkeypatch.setattr(s, "doc_llm_url", "http://models.local:8000/v1")
-    accounts._hits.clear()
 
 
 def fake_read(**over):

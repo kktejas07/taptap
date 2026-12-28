@@ -1,7 +1,7 @@
 import pytest
 from helpers import auth, pay, simulate
 
-from app import accounts, mailer, tap
+from app import mailer, tap
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import AgentCase
@@ -13,7 +13,6 @@ def setup(monkeypatch):
     monkeypatch.setattr(s, "auth_dev_codes", True)
     monkeypatch.setattr(s, "admin_emails", "boss@example.com,second@example.com")
     monkeypatch.setattr(s, "tap_llm_enabled", False)
-    accounts._hits.clear()
 
 
 def sign_in(client, email):

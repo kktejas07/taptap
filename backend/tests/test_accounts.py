@@ -1,14 +1,13 @@
 import pytest
 from helpers import auth, get_payment, pay, simulate
 
-from app import accounts, mailer
+from app import mailer
 from app.config import get_settings
 
 
 @pytest.fixture(autouse=True)
 def dev_codes(monkeypatch):
     monkeypatch.setattr(get_settings(), "auth_dev_codes", True)
-    accounts._hits.clear()
 
 
 def sign_in(client, email="owner@example.com"):
@@ -163,20 +162,6 @@ def test_delete_account_closes_shop_and_keeps_payments(client):
         assert db.query(User).filter(User.email == "owner@example.com").count() == 0
     # the same email can start again with a clean account
     assert sign_in(client)["merchant"] is None
-
-
-def test_ensure_columns_adds_missing_nullable_columns():
-    from sqlalchemy import create_engine, inspect, text
-
-    from app.db import ensure_columns
-    from app.models import Base
-    eng = create_engine("sqlite://")
-    Base.metadata.create_all(eng)
-    with eng.begin() as c:
-        c.execute(text("ALTER TABLE merchants DROP COLUMN address"))
-    assert ensure_columns(eng, Base.metadata) == ["merchants.address"]
-    assert "address" in {c["name"] for c in inspect(eng).get_columns("merchants")}
-    assert ensure_columns(eng, Base.metadata) == []
 
 
 def test_auth_exists_tells_the_screen_whether_to_create_a_shop(client):
