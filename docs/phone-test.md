@@ -9,7 +9,7 @@ Install the app from a `preview` build (see `BUILD.md`).
 | --- | --- | --- |
 | 1 | Open the app, sign in with your email | A 6-digit code arrives by email and works |
 | 2 | Choose "I run a shop", add the shop and a UPI ID | You reach the charge screen, with the test mode note |
-| 3 | Charge ₹1 by UPI / QR, then simulate the payment | The paid screen shows ₹1, and the receipt opens |
+| 3 | Charge ₹1 by UPI / QR, then press "Simulate the customer's payment" | The paid screen shows ₹1, and the receipt opens |
 | 4 | Set an owner PIN, then refund with a wrong PIN, then the right one | The wrong PIN is refused, the right one refunds |
 | 5 | Type a wrong PIN five times | The app says to try again in 15 minutes |
 | 6 | Settings, Staff phones: join with the second phone | The second phone can charge but cannot refund |

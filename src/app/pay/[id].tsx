@@ -70,7 +70,7 @@ function PaymentScreen({ id }: { id: string }) {
 
   async function simulateTap() {
     setNote('');
-    try { const r = await api!.simulate(id, 'captured'); setP(r.payment); } catch (e) { setNote(e instanceof ApiFailure ? e.message : 'Test tap failed'); }
+    try { const r = await api!.simulate(id, 'captured'); setP(r.payment); } catch (e) { setNote(e instanceof ApiFailure ? e.message : 'Test payment failed'); }
   }
 
   async function cancel() {
@@ -174,7 +174,12 @@ function PaymentScreen({ id }: { id: string }) {
           <Text style={s.qrTitle}>Scan with any UPI app</Text>
           {upiTapOn && <Text style={s.mute}>Trial: the customer can also tap their Android phone on the back of this phone.</Text>}
           <Text style={s.mute}>{offline ? 'No internet. Checking again…' : 'Waiting for the customer…'}</Text>
-          {!!action.intent_url && <Button title="Open in UPI app" kind="ghost" onPress={() => Linking.openURL(action.intent_url!).catch(() => setNote('No UPI app found on this phone.'))} />}
+          {p.provider === 'mock' ? (
+            <>
+              <Text style={s.mute}>Test mode: a real UPI app cannot pay this QR.</Text>
+              <Button title="Simulate the customer's payment" onPress={simulateTap} />
+            </>
+          ) : !!action.intent_url && <Button title="Open in UPI app" kind="ghost" onPress={() => Linking.openURL(action.intent_url!).catch(() => setNote('No UPI app found on this phone.'))} />}
         </View>
       )}
 

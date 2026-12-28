@@ -51,9 +51,9 @@ export default function Charge() {
       </View>
       <Button title={minor ? `${t('charge')} ${formatMinor(minor, config.currency)}` : t('enterAmount')} onPress={charge} disabled={!minor} />
       <View style={s.links}>
-        <Button title={t('today')} kind="ghost" onPress={() => router.push('/today')} style={{ flex: 1 }} />
-        <Button title={t('payments')} kind="ghost" onPress={() => router.push('/history')} style={{ flex: 1 }} />
-        <Button title={t('settings')} kind="ghost" onPress={() => router.push('/settings')} style={{ flex: 1 }} />
+        <Button title={t('today')} kind="ghost" onPress={() => router.push('/today')} style={s.link} />
+        <Button title={t('payments')} kind="ghost" onPress={() => router.push('/history')} style={s.link} />
+        <Button title={t('settings')} kind="ghost" onPress={() => router.push('/settings')} style={s.link} />
       </View>
     </SafeAreaView>
   );
@@ -76,7 +76,9 @@ const s = StyleSheet.create({
   label: { textAlign: 'center', color: colors.mute, fontSize: 15 },
   amount: { textAlign: 'center', fontSize: 64, fontWeight: '800', color: colors.ink, letterSpacing: -2 },
   pad: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', direction: 'ltr' },
-  key: { width: '31%', height: 54, borderRadius: 18, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
+  link: { flex: 1, paddingHorizontal: 6 },
+  // three keys and two 10 px gaps must fit the narrowest phones (320 px)
+  key: { width: '30%', height: 54, borderRadius: 18, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
   keyText: { fontSize: 26, fontWeight: '700', color: colors.ink },
   err: { color: colors.bad, textAlign: 'center' },
   offline: { backgroundColor: '#E8EBF3', borderRadius: 16, padding: 14, gap: 2 },

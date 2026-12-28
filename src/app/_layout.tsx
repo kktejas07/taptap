@@ -64,6 +64,7 @@ export default function Root() {
         <Stack.Screen name="thanks/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="feedback/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="refer" options={{ title: 'Refer a shop' }} />
+        <Stack.Screen name="collect" options={{ title: 'Collect payment' }} />
         <Stack.Screen name="pay/[id]" options={{ headerShown: false }} />
       </Stack>
       </TerminalGate>
