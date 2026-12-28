@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 
 export const colors = { bg: '#F5F6FA', ink: '#0F1A3D', mute: '#55607A', brand: '#2447F9', accent: '#D81F2A', ok: '#0E7C55', bad: '#C62828', warn: '#8A5A00', line: '#DDE1EC', card: '#FFFFFF' };
@@ -15,6 +16,17 @@ export function Button({ title, onPress, busy, kind = 'primary', disabled, style
       style={[s.btn, kind === 'ghost' ? s.ghost : s.primary, kind === 'ghost' && onDark && { borderColor: '#fff' }, off && { opacity: 0.5 }, style]}>
       {busy ? <ActivityIndicator color={fg} /> : <Text style={[s.btnText, { color: fg }]}>{title}</Text>}
     </Pressable>
+  );
+}
+
+/** A full screen that spreads its content out, and scrolls when a small phone or large text leaves too little room. */
+export function Screen({ color, padding = 22, gap = 12, children }: { color: string; padding?: number; gap?: number; children: React.ReactNode }) {
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: color }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between', padding, gap }} keyboardShouldPersistTaps="handled">
+        {children}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 

@@ -12,7 +12,7 @@ import { formatMinor } from '../../lib/money';
 import { useSession } from '../../lib/session';
 import { useTapToPay } from '../../lib/terminal';
 import { useUpiTap } from '../../lib/upiTap';
-import { Button, colors } from '../../lib/ui';
+import { Button, colors, Screen } from '../../lib/ui';
 
 const FINAL = new Set(['captured', 'declined', 'cancelled', 'refunded', 'partially_refunded']);
 const PAID = new Set(['captured', 'refunded', 'partially_refunded']);
@@ -159,7 +159,7 @@ function PaymentScreen({ id }: { id: string }) {
   // Waiting for the customer: UPI QR or card tap.
   const action = p.next_action;
   return (
-    <SafeAreaView style={[s.wrap, { backgroundColor: colors.brand }]}>
+    <Screen color={colors.brand} gap={16}>
       <View style={{ alignItems: 'center', gap: 4, marginTop: 8 }}>
         <Text style={s.light}>Collecting</Text>
         <Text style={s.amountBig}>{amount}</Text>
@@ -229,7 +229,7 @@ function PaymentScreen({ id }: { id: string }) {
         {!!note && <Text style={[s.light, { fontWeight: '700' }]}>{note}</Text>}
         <Button title="Cancel payment" kind="ghost" onDark onPress={cancel} />
       </View>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
