@@ -36,7 +36,12 @@
       "expo-router",
       [
         "expo-build-properties",
-        { "android": { "minSdkVersion": 26 } }
+        {
+          "android": {
+            "minSdkVersion": 26,
+            "extraProguardRules": "# Stripe's rules keep only some of Kotlin's linked helper classes. Without this the rest move to another package and the app crashes as it opens.\n-keepnames class kotlin.** { *; }"
+          }
+        }
       ],
       "expo-secure-store",
       [
