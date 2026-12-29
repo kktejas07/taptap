@@ -1,11 +1,10 @@
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiFailure, newIdempotencyKey } from '../lib/api';
 import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
-import { Button, colors } from '../lib/ui';
+import { Button, colors, Screen } from '../lib/ui';
 
 /** Step between "Charge" and the payment: the customer's Tap Tap wallet first, then a card tap.
  *  UPI / QR is offered only after those do not work (on the payment screen, or here if card tap is not set up). */
@@ -36,7 +35,7 @@ export default function Collect() {
   }
 
   return (
-    <SafeAreaView style={s.wrap}>
+    <Screen color={colors.brand}>
       <View style={s.center}>
         <Text style={s.light}>Collecting</Text>
         <Text style={s.amount}>{formatMinor(minor, config.currency)}</Text>
@@ -76,12 +75,11 @@ export default function Collect() {
         {needsPayout && <Button title="Add payout details" kind="ghost" onDark onPress={() => router.push('/onboarding/bank')} />}
         <Button title="Back" kind="ghost" onDark onPress={() => router.back()} />
       </View>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const s = StyleSheet.create({
-  wrap: { flex: 1, padding: 22, gap: 12, justifyContent: 'space-between', backgroundColor: colors.brand },
   center: { alignItems: 'center', gap: 4 },
   light: { color: '#fff', textAlign: 'center', fontSize: 15 },
   amount: { fontSize: 56, fontWeight: '800', color: '#fff', letterSpacing: -2 },

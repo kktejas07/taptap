@@ -12,7 +12,7 @@ import { formatMinor } from '../../lib/money';
 import { useSession } from '../../lib/session';
 import { useTapToPay } from '../../lib/terminal';
 import { useUpiTap } from '../../lib/upiTap';
-import { Button, colors } from '../../lib/ui';
+import { Button, colors, Screen } from '../../lib/ui';
 
 const FINAL = new Set(['captured', 'declined', 'cancelled', 'refunded', 'partially_refunded']);
 const PAID = new Set(['captured', 'refunded', 'partially_refunded']);
@@ -70,7 +70,7 @@ function PaymentScreen({ id }: { id: string }) {
 
   async function simulateTap() {
     setNote('');
-    try { const r = await api!.simulate(id, 'captured'); setP(r.payment); } catch (e) { setNote(e instanceof ApiFailure ? e.message : 'Test tap failed'); }
+    try { const r = await api!.simulate(id, 'captured'); setP(r.payment); } catch (e) { setNote(e instanceof ApiFailure ? e.message : 'Test payment failed'); }
   }
 
   async function cancel() {
@@ -159,7 +159,7 @@ function PaymentScreen({ id }: { id: string }) {
   // Waiting for the customer: UPI QR or card tap.
   const action = p.next_action;
   return (
-    <SafeAreaView style={[s.wrap, { backgroundColor: colors.brand }]}>
+    <Screen color={colors.brand} gap={16}>
       <View style={{ alignItems: 'center', gap: 4, marginTop: 8 }}>
         <Text style={s.light}>Collecting</Text>
         <Text style={s.amountBig}>{amount}</Text>
@@ -174,7 +174,12 @@ function PaymentScreen({ id }: { id: string }) {
           <Text style={s.qrTitle}>Scan with any UPI app</Text>
           {upiTapOn && <Text style={s.mute}>Trial: the customer can also tap their Android phone on the back of this phone.</Text>}
           <Text style={s.mute}>{offline ? 'No internet. Checking again…' : 'Waiting for the customer…'}</Text>
-          {!!action.intent_url && <Button title="Open in UPI app" kind="ghost" onPress={() => Linking.openURL(action.intent_url!).catch(() => setNote('No UPI app found on this phone.'))} />}
+          {p.provider === 'mock' ? (
+            <>
+              <Text style={s.mute}>Test mode: a real UPI app cannot pay this QR.</Text>
+              <Button title="Simulate the customer's payment" onPress={simulateTap} />
+            </>
+          ) : !!action.intent_url && <Button title="Open in UPI app" kind="ghost" onPress={() => Linking.openURL(action.intent_url!).catch(() => setNote('No UPI app found on this phone.'))} />}
         </View>
       )}
 
@@ -224,7 +229,7 @@ function PaymentScreen({ id }: { id: string }) {
         {!!note && <Text style={[s.light, { fontWeight: '700' }]}>{note}</Text>}
         <Button title="Cancel payment" kind="ghost" onDark onPress={cancel} />
       </View>
-    </SafeAreaView>
+    </Screen>
   );
 }
 

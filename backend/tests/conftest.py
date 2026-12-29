@@ -17,6 +17,7 @@ from app.config import get_settings  # noqa: E402
 from app.db import engine  # noqa: E402
 from app.models import Base  # noqa: E402
 from app.providers import registry  # noqa: E402
+from app.ratelimit import limiter  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +25,7 @@ def fresh_state(monkeypatch):
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     registry._adapters.clear()
+    limiter.reset()
     monkeypatch.setattr(main_module, "_deliver_now", lambda: None)
     monkeypatch.setattr(get_settings(), "provider_mode", "mock")
     yield

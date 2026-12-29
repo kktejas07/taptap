@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from helpers import auth, pay, simulate
 
-from app import accounts, mailer, push, summary, tax
+from app import mailer, push, summary, tax
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import DailySummarySent, Payment, PushToken
@@ -14,7 +14,6 @@ GSTIN = "36ABCDE1234F1Z5"
 @pytest.fixture(autouse=True)
 def dev_codes(monkeypatch):
     monkeypatch.setattr(get_settings(), "auth_dev_codes", True)
-    accounts._hits.clear()
 
 
 def sign_in(client, email="owner@example.com"):
