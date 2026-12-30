@@ -3,8 +3,8 @@
     python3 scripts/check_backup.py taptap-2027-01-05.sql.gz --into postgresql://postgres:pw@localhost:5432/restore_test
 
 Takes the files Dokploy makes (`pg_dump -Fc | gzip`, named .sql.gz) and plain `pg_dump -Fc` files. Restores into an EMPTY
-database that you create for the test, never the live one: it stops if the database has any table in it. Needs `pg_restore`,
-the same major version as the server or newer. Exit code 0 means the backup is good.
+database that you create for the test, never the live one: it stops if the database has any table in it. Needs `pg_restore`
+and `psql`, the same major version as the live server or newer. Exit code 0 means the backup is good.
 """
 from __future__ import annotations
 
@@ -45,11 +45,25 @@ def restore(dump: Path, url: str) -> None:
         with (gzip.open if zipped else open)(dump, "rb") as src:
             shutil.copyfileobj(src, plain)
         plain.flush()
-        libpq = url.replace("postgresql+psycopg://", "postgresql://")
-        done = subprocess.run(["pg_restore", "--no-owner", "--no-acl", "--exit-on-error", "-d", libpq, plain.name],
-                              capture_output=True, text=True)
-    if done.returncode:
-        raise SystemExit(f"FAILED: the backup could not be restored\n{done.stderr.strip()}")
+        # As one transaction, so a failed try leaves the test database empty and it can be used again.
+        make = subprocess.Popen(["pg_restore", "--no-owner", "--no-acl", "-f", "-", plain.name], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        with tempfile.NamedTemporaryFile(suffix=".sql") as sql:
+            settings = True
+            for line in make.stdout:
+                settings = settings and not line.startswith(b"CREATE ")
+                if not (settings and line.startswith(b"SET transaction_timeout")):  # newer tools, older server: unknown there
+                    sql.write(line)
+            sql.flush()
+            error = make.stderr.read().decode()
+            if make.wait() == 0:
+                libpq = url.replace("postgresql+psycopg://", "postgresql://")
+                done = subprocess.run(["psql", "-X", "-q", "-1", "-v", "ON_ERROR_STOP=1", "-d", libpq, "-f", sql.name],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                if done.returncode == 0:
+                    return
+                error = done.stderr
+    raise SystemExit(f"FAILED: the backup could not be restored\n{error.strip()}")
 
 
 def main(argv: list[str] | None = None) -> int:
