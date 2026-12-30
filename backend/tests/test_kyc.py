@@ -221,7 +221,8 @@ def test_face_check_decided_by_a_person(client, face_on, monkeypatch):
     boss = sign_in(client, "boss@example.com")
     c = client.get("/v1/admin/tap/cases", headers=auth(boss)).json()["data"][0]
     assert c["kind"] == "face_check" and "face@example.com" in c["shop"]
-    assert client.get("/v1/me", headers=auth(cust)).json()["user"]["face_review"] is None
+    me = client.get("/v1/me", headers=auth(cust)).json()
+    assert me["face_check"] is True and me["user"]["face_review"] is None
     assert client.post(f"/v1/admin/tap/cases/{c['id']}/decide", json={"decision": "approve"}, headers=auth(cust)).status_code == 403
     assert client.post(f"/v1/admin/tap/cases/{c['id']}/decide", json={"decision": "approve"}, headers=auth(boss)).status_code == 200
     me = client.get("/v1/me", headers=auth(cust)).json()["user"]
@@ -261,7 +262,8 @@ def test_sign_up_works_and_the_face_check_says_so_when_it_is_not_set_up(client):
     r = client.post("/v1/payments", json={"merchant_id": m["id"], "amount_minor": 100, "currency": "INR", "method": "upi_qr"},
                     headers={**auth(owner), "Idempotency-Key": "first-sale"})
     assert r.status_code == 201, r.text
-    assert client.get("/v1/me", headers=auth(owner)).json()["user"]["face_review"] is None
+    me = client.get("/v1/me", headers=auth(owner)).json()
+    assert me["face_check"] is False and me["user"]["face_review"] is None  # the app hides the face check
     r = post_face(client, owner)
     assert r.status_code == 503 and r.json()["error"]["code"] == "face_check_unavailable"
 

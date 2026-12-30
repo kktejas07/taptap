@@ -31,7 +31,7 @@ export type Merchant = {
   staff_charge_limit_minor: number | null; gst_rate_bps: number | null; status: string; id_review?: string | null; id_doc?: string | null;
 };
 export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean; phone_verified?: boolean; phone_masked?: string | null; id_review?: string | null; id_doc?: string | null; face_review?: string | null };
-export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null };
+export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null; face_check?: boolean };
 export type Device = { id: string; label: string; added_at: string };
 export type Daily = { currency: string; data: { date: string; payments_captured: number; gross_minor: number; refunded_minor: number; net_minor: number }[] };
 

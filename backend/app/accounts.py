@@ -203,7 +203,9 @@ def me(p: Principal = Depends(require_principal), db: Session = Depends(get_db))
     user = current_user(db, p)
     merchants = db.scalars(select(Merchant).where(Merchant.tenant_id == p.tenant.id).order_by(Merchant.created_at)).all()
     live = [m for m in merchants if m.status != "closed"]
-    return {"role": "owner", "user": {**user_dict(user), "is_admin": admin.is_admin_email(user.email)}, "merchant": merchant_dict(live[0]) if live else None}
+    return {"role": "owner", "user": {**user_dict(user), "is_admin": admin.is_admin_email(user.email)},
+            "face_check": facecheck.enabled(),  # the app offers the face check only when this is true
+            "merchant": merchant_dict(live[0]) if live else None}
 
 
 class PhoneStart(BaseModel):

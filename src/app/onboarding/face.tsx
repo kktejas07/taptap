@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFaceCheck } from '../../lib/faceCheck';
 import { heldIdPhoto, holdIdPhoto } from '../../lib/idPhoto';
 import { discardPhotoFile } from '../../lib/photoFile';
 import { useSession } from '../../lib/session';
@@ -20,6 +21,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** A short selfie clip. The frames are measured once by our own face server and thrown away; a person reviews the result. */
 export default function Face() {
   const { api, config } = useSession();
+  const available = useFaceCheck();
   const cam = useRef<CameraView>(null);
   const [permission, requestPermission] = useCameraPermissions();
   const [agree, setAgree] = useState(false);
@@ -66,7 +68,16 @@ export default function Face() {
       </ScrollView>
     );
   }
-  if (!permission) return <SafeAreaView style={form.wrap} />;
+  if (available === false) {
+    return (
+      <ScrollView contentContainerStyle={form.wrap}>
+        <Text style={form.h1}>Face check</Text>
+        <Text style={form.mute}>The face check is not available right now. You can use Tap Tap without it.</Text>
+        <Button title="Done" onPress={home} />
+      </ScrollView>
+    );
+  }
+  if (!permission || available === null) return <SafeAreaView style={form.wrap} />;
   if (!permission.granted) {
     return (
       <ScrollView contentContainerStyle={form.wrap}>
