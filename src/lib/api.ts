@@ -30,7 +30,7 @@ export type Merchant = {
   tax_id: string | null; bank: { holder: string; last4: string | null; code: string | null; upi_id: string | null; status: string } | null;
   staff_charge_limit_minor: number | null; gst_rate_bps: number | null; status: string; id_review?: string | null; id_doc?: string | null;
 };
-export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean; phone_verified?: boolean; phone_masked?: string | null; id_review?: string | null; id_doc?: string | null };
+export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean; phone_verified?: boolean; phone_masked?: string | null; id_review?: string | null; id_doc?: string | null; face_review?: string | null };
 export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null };
 export type Device = { id: string; label: string; added_at: string };
 export type Daily = { currency: string; data: { date: string; payments_captured: number; gross_minor: number; refunded_minor: number; net_minor: number }[] };
@@ -161,6 +161,8 @@ export class TapPayApi {
   verifyPhone = (code: string) => this.send<{ phone_verified: boolean; phone_masked: string }>('POST', '/v1/me/phone/verify', { code });
   sendDocument = (doc_type: 'aadhaar' | 'pan' | 'passport', image_base64: string) =>
     this.send<{ received: boolean; message: string }>('POST', this.cfg.role === 'customer' || !this.cfg.merchantId ? '/v1/me/documents' : `/v1/merchants/${this.cfg.merchantId}/documents`, { doc_type, image_base64, consent: true });
+  sendFace = (frames: string[], reference: string | null) =>
+    this.send<{ received: boolean; message: string }>('POST', '/v1/me/face', { frames, reference_base64: reference, consent: true });
   limits = (country: string) => this.call<{ currency: string; no_pin_limit_minor: number | null }>(`/v1/limits?country=${country}`);
 }
 
@@ -203,6 +205,6 @@ export type AdminKyc = { id: string; name: string; country: string; business_typ
   payout_status: string | null; created_at: string };
 export type AdminPayment = { payment_id: string; merchant_id: string; shop: string; amount_minor: number; currency: string;
   method: string; state: string; refunded_minor: number; needs_review: boolean; created_at: string };
-export type TapCase = { id: string; kind: 'payout_verify' | 'shop_audit' | 'document_check'; shop: string | null; status: string; risk: 'low' | 'medium' | 'high';
+export type TapCase = { id: string; kind: 'payout_verify' | 'shop_audit' | 'document_check' | 'face_check'; shop: string | null; status: string; risk: 'low' | 'medium' | 'high';
   recommendation: 'approve' | 'reject' | 'escalate'; decider: string; reasons: string[]; note: string | null; decided_by: string | null; created_at: string };
 export type AdminReview = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };

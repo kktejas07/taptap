@@ -44,6 +44,7 @@ export default function Root() {
         <Stack.Screen name="scan" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding/business" options={{ title: 'Your shop', headerBackVisible: false }} />
         <Stack.Screen name="onboarding/bank" options={{ title: 'Bank account' }} />
+        <Stack.Screen name="onboarding/face" options={{ title: 'Face check' }} />
         <Stack.Screen name="refund/[id]" options={{ title: 'Refund' }} />
         <Stack.Screen name="profile" options={{ title: 'Profile' }} />
         <Stack.Screen name="security" options={{ title: 'Security' }} />

@@ -371,7 +371,7 @@ function TapPanel() {
 
   return (
     <>
-      <Text style={form.mute}>Tap checks payouts, ID documents and shops, then recommends. It never changes anything by itself. You decide.</Text>
+      <Text style={form.mute}>Tap checks payouts, ID documents, faces and shops, then recommends. It never changes anything by itself. You decide.</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         {([['pending_human', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['all', 'All']] as const).map(([id, label]) => (
           <Chip key={id} label={label} on={filter === id} onPress={() => setFilter(id)} />
@@ -386,14 +386,14 @@ function TapPanel() {
               <Text style={{ fontWeight: '800', fontSize: 16, color: colors.ink, flexShrink: 1 }}>{c.shop}</Text>
               <Text style={{ fontWeight: '800', color: tone(c.risk) }}>{c.risk.toUpperCase()} risk</Text>
             </View>
-            <Text style={form.mute}>{c.kind === 'payout_verify' ? 'Check payout details' : c.kind === 'document_check' ? 'Check ID document' : 'Shop audit'} · Tap suggests: {c.recommendation === 'escalate' ? 'look closely' : c.recommendation}{c.decider === 'rules+model' ? ' (with a second opinion)' : ''}</Text>
+            <Text style={form.mute}>{c.kind === 'payout_verify' ? 'Check payout details' : c.kind === 'document_check' ? 'Check ID document' : c.kind === 'face_check' ? 'Face check' : 'Shop audit'} · Tap suggests: {c.recommendation === 'escalate' ? 'look closely' : c.recommendation}{c.decider === 'rules+model' ? ' (with a second opinion)' : ''}</Text>
             {c.reasons.map((r, j) => <Text key={j} style={{ color: colors.ink }}>• {r}</Text>)}
             {c.status === 'pending_human' ? (
               <>
                 <Field label="Your note (needed if you go against Tap)" value={notes[c.id] ?? ''} onChangeText={(v) => setNotes((n) => ({ ...n, [c.id]: v }))} />
                 <View style={{ flexDirection: 'row', gap: 10 }}>
-                  <View style={{ flex: 1 }}><Button title={c.kind === 'payout_verify' ? 'Approve payout' : c.kind === 'document_check' ? 'ID looks fine' : 'Keep active'} onPress={() => decide(c, 'approve')} /></View>
-                  <View style={{ flex: 1 }}><Button title={c.kind === 'payout_verify' ? 'Reject payout' : c.kind === 'document_check' ? 'Reject ID' : 'Pause shop'} kind="ghost" onPress={() => decide(c, 'reject')} /></View>
+                  <View style={{ flex: 1 }}><Button title={c.kind === 'payout_verify' ? 'Approve payout' : c.kind === 'document_check' ? 'ID looks fine' : c.kind === 'face_check' ? 'Face looks fine' : 'Keep active'} onPress={() => decide(c, 'approve')} /></View>
+                  <View style={{ flex: 1 }}><Button title={c.kind === 'payout_verify' ? 'Reject payout' : c.kind === 'document_check' ? 'Reject ID' : c.kind === 'face_check' ? 'Reject face' : 'Pause shop'} kind="ghost" onPress={() => decide(c, 'reject')} /></View>
                 </View>
               </>
             ) : (

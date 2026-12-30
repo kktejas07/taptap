@@ -81,7 +81,7 @@ models and the migrations disagree.
 | All requests from one address | 3000 a minute (`TAPPAY_RATE_LIMIT_PER_ADDRESS`, 0 = off) |
 | Wrong owner PINs (refunds, changing the PIN) | 5, then locked for up to 15 minutes |
 | Customer Tap Tap codes | 15 a minute per address and 30 a minute per shop |
-| Sign-in, join and phone codes, ID checks, admin token | small limits per address |
+| Sign-in, join and phone codes, ID checks, face checks, admin token | small limits per address |
 
 A refused call gets HTTP 429 with `Retry-After`. Provider webhooks and `/health` are never refused. The limits need the caller's real
 address, so the container believes `X-Forwarded-For` only from a proxy on a private network, which is how Dokploy's Traefik reaches it.
@@ -188,6 +188,8 @@ Tap is an agent inside the admin dashboard. It audits new payout details and sho
 - Guards: an admin cannot decide a case about their own shop; going against Tap needs a written note; approving stale payout details is refused; changing payout details withdraws the old case.
 - Rejecting a payout marks it "needs correction". Rejecting a shop audit pauses the shop.
 - Approving a payout is an internal review, not proof of account ownership. Add a bank penny-drop (for example Razorpay) for that.
+
+Face check (`POST /v1/me/face`, app screen "Face check"): the person turns their head left and right while the app takes 7 frames. A VisionaryX server you host (`TAPPAY_FACE_URL`, `TAPPAY_FACE_KEY` with the `verify` scope; its version must have `/api/v1/ext/verify/face`) measures them and keeps nothing. Tap Tap stores only numbers (frames with one face, head-turn range, match to the ID photo) in a `face_check` case for an admin. Without `TAPPAY_FACE_URL` the check is off and answers `face_check_unavailable`; signing up never needs it. The ID photo is held in app memory only, to compare against, and dropped when the person leaves the screen. The camera's own cached copies on the phone are deleted as soon as they are read. A head turn stops a photo held up to the camera; it does not stop a replayed video or a deepfake, which is why a person decides.
 
 Document check (`POST /v1/merchants/{id}/documents`, app screen "ID check"): a person photographs a PAN, Aadhaar or passport. A vision model **you host** (`TAPPAY_DOC_CHECK_ENABLED=true`, `TAPPAY_DOC_LLM_URL` for an OpenAI-compatible server such as vLLM or Ollama running for example Qwen2.5-VL, `TAPPAY_DOC_MODEL`) reads it. Local code then checks the number format and checksum (Aadhaar Verhoeff, PAN pattern) and compares the name, and Tap opens a case for an admin.
 - The photo lives in memory for one request. It is not written to disk, the database or logs, and it is never sent anywhere except your own model server.

@@ -50,7 +50,7 @@
       ],
       [
         "expo-image-picker",
-        { "photosPermission": "Tap Tap reads the photo of your ID once to check it. The photo is not kept.", "cameraPermission": "Tap Tap uses the camera to photograph your ID once. The photo is not kept." }
+        { "photosPermission": "Tap Tap reads the photo of your ID once to check it. The photo is not kept.", "cameraPermission": "Tap Tap uses the camera to scan a customer's code, photograph your ID and check your face. No pictures are kept." }
       ],
       [
         "expo-notifications",
@@ -59,7 +59,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Tap Tap uses the camera only to scan a customer's Tap Tap code.",
+          "cameraPermission": "Tap Tap uses the camera to scan a customer's code, photograph your ID and check your face. No pictures are kept.",
           "recordAudioAndroid": false
         }
       ],
