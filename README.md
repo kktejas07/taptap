@@ -88,6 +88,19 @@ address, so the container believes `X-Forwarded-For` only from a proxy on a priv
 Set `FORWARDED_ALLOW_IPS` if your proxy has a public address. If a CDN such as Cloudflare sits in front, make Traefik trust the CDN's
 addresses too, otherwise all visitors count as the CDN.
 
+### Backups
+
+Set them up in Dokploy and prove one restore with `backend/scripts/check_backup.py`: [`docs/backups.md`](docs/backups.md).
+
+### Refunds and lost answers
+
+`POST /v1/refunds` accepts an `Idempotency-Key`, like payments do: sending the same request again returns the first refund (200 instead of
+201). Send one, and reuse it when an answer is lost. A refund whose answer from the provider was lost stays `pending` with its amount set
+aside. The API then asks Razorpay or Stripe what happened, and marks it `failed` only if the provider still does not know it after 15
+minutes. PhonePe refunds are settled by its webhook only.
+
+Developer webhooks must point to a public address. For tests against localhost set `TAPPAY_WEBHOOK_ALLOW_PRIVATE=true`.
+
 Provider webhooks: point Razorpay at `/v1/providers/razorpay/webhook` and Stripe at `/v1/providers/stripe/webhook`.
 
 ## Accounts
@@ -148,7 +161,7 @@ Not verified: real Razorpay, PhonePe, Stripe or Postal calls (tested against moc
 
 ## Before taking real money
 
-Follow the "Going live: real payments" checklist below (env, webhook subscriptions, one test-mode tap per gateway). Set up database backups first.
+Follow the "Going live: real payments" checklist below (env, webhook subscriptions, one test-mode tap per gateway). Set up database backups first (`docs/backups.md`).
 Not built yet: bank verification and payouts (these go through the payment provider's onboarding; only the last 4 digits of the account are kept).
 
 ## Alerts, app lock, languages, GST (new)
@@ -231,9 +244,9 @@ Live mode is a server setting, not an app build: with `TAPPAY_PROVIDER_MODE=live
 
 **2. Stripe** (merchants in Stripe-supported countries only; India is not one — see the Razorpay path): create a Terminal location in the Stripe Dashboard and put its `tml_...` id on the merchant (`terminal_location_id` at creation, or `--stripe-location-id` in `demo_accounts.py`). Add a webhook endpoint `https://<API>/v1/providers/stripe/webhook` subscribed to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`, `refund.created`, `refund.updated`, `refund.failed`. Ship a dev build (not Expo Go) on an eligible phone (Android 13+ NFC / iPhone XS+); for iPhone, Apple must first approve the Tap to Pay entitlement for this bundle id (see above). Verify credentials with `STRIPE_SECRET_KEY=sk_test_... python3 backend/scripts/stripe_smoke.py`, tap with test keys (the simulated reader needs no physical card), then swap in `sk_live_...`.
 
-**3. Razorpay** (India): `rzp_live_...` keys plus `TAPPAY_RAZORPAY_WEBHOOK_SECRET`; for card tap also a POS account/device with its `device_id` (per shop, or `TAPPAY_RAZORPAY_POS_DEVICE_ID` as fallback) and `TAPPAY_RAZORPAY_POS_ENABLED=true` — ask Razorpay POS support to turn test mode off on the device when you go live. Webhook `https://<API>/v1/providers/razorpay/webhook` subscribed to `payment.authorized`, `payment.captured`, `qr_code.credited`, `refund.processed`, `refund.failed`. Verify with `backend/scripts/razorpay_smoke.py` (UPI QR) and `backend/scripts/razorpay_pos_smoke.py` (POS tap on the device it pushes to) using test keys, plus one test-mode POS tap through the app before live keys. **A UPI QR made with test keys cannot be paid**: Razorpay says only live-mode QR codes can be scanned ([FAQ](https://razorpay.com/docs/payments/qr-codes/faqs)), and UPI QR through the API is a feature you ask Razorpay support to switch on ([docs](https://razorpay.com/docs/api/qr-codes/create)). So test keys prove that QR codes can be created and closed, and the first full check is a real ₹1 payment with live keys: charge ₹1, pay it from your own UPI app, open the receipt, refund it in the app, and confirm both in the Razorpay dashboard. If the webhook cannot reach your server yet (e.g. laptop testing), the app still completes: polling a POS payment reconciles it from Razorpay's order status. `TAPPAY_RAZORPAY_ROUTE=true` additionally settles each shop through its linked account (see below); without it, Razorpay settles the POS/UPI account directly.
+**3. Razorpay** (India): `rzp_live_...` keys plus `TAPPAY_RAZORPAY_WEBHOOK_SECRET`; for card tap also a POS account/device with its `device_id` (per shop, or `TAPPAY_RAZORPAY_POS_DEVICE_ID` as fallback) and `TAPPAY_RAZORPAY_POS_ENABLED=true` — ask Razorpay POS support to turn test mode off on the device when you go live. Webhook `https://<API>/v1/providers/razorpay/webhook` subscribed to `payment.authorized`, `payment.captured`, `qr_code.credited`, `refund.processed`, `refund.failed`, and `payment.dispute.created`, `payment.dispute.won`, `payment.dispute.lost`, `payment.dispute.closed` so a questioned payment is flagged. Verify with `backend/scripts/razorpay_smoke.py` (UPI QR) and `backend/scripts/razorpay_pos_smoke.py` (POS tap on the device it pushes to) using test keys, plus one test-mode POS tap through the app before live keys. **A UPI QR made with test keys cannot be paid**: Razorpay says only live-mode QR codes can be scanned ([FAQ](https://razorpay.com/docs/payments/qr-codes/faqs)), and UPI QR through the API is a feature you ask Razorpay support to switch on ([docs](https://razorpay.com/docs/api/qr-codes/create)). So test keys prove that QR codes can be created and closed, and the first full check is a real ₹1 payment with live keys: charge ₹1, pay it from your own UPI app, open the receipt, refund it in the app, and confirm both in the Razorpay dashboard. If the webhook cannot reach your server yet (e.g. laptop testing), the app still completes: polling a POS payment reconciles it from Razorpay's order status. `TAPPAY_RAZORPAY_ROUTE=true` additionally settles each shop through its linked account (see below); without it, Razorpay settles the POS/UPI account directly.
 
-**4. Shops:** each real shop must save payout details before its first charge (enforced in live mode too), and Stripe shops need their real `tml_...`. Roll out to one shop, take one small real tap, check the provider dashboard and the receipt, then open it up. Rollback is `TAPPAY_PROVIDER_MODE=mock` — in-flight provider webhooks are still processed, because they are verified per provider, not by mode. Still to add: database backups.
+**4. Shops:** each real shop must save payout details before its first charge (enforced in live mode too), and Stripe shops need their real `tml_...`. Roll out to one shop, take one small real tap, check the provider dashboard and the receipt, then open it up. Rollback is `TAPPAY_PROVIDER_MODE=mock` — in-flight provider webhooks are still processed, because they are verified per provider, not by mode. Set up and prove database backups first (`docs/backups.md`).
 
 ## Settling shops with Razorpay Route
 
