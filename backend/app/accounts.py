@@ -397,25 +397,28 @@ def my_face(body: FaceIn, request: Request, p: Principal = Depends(require_princ
         raise ApiError(403, "forbidden", "Sign in with your own account to do this")
     if not facecheck.enabled():
         raise ApiError(503, "face_check_unavailable", "The face check is not set up yet")
-    rate_limit(request, "face", 5, 3600)
-    user = current_user(db, p)
-    if not body.consent:
-        raise ApiError(422, "consent_required", "You need to agree to the face check first")
-    # The reference is the photo the ID check has just read, so it may be as large as that check allows.
-    pics = [(f, facecheck.MAX_FRAME_BYTES, "Send JPEG or PNG frames under 2 MB each") for f in body.frames]
-    if body.reference_base64:
-        pics.append((body.reference_base64, kyc.MAX_BYTES, "Send a JPEG or PNG photo of the ID under 6 MB"))
-    for b64, limit, message in pics:
-        if len(b64) > limit * 4 // 3 + 4:
-            raise ApiError(422, "invalid_image", message)
-        try:
-            data = base64.b64decode(b64, validate=True)
-        except Exception:
-            raise ApiError(422, "invalid_image", "A frame could not be read") from None
-        if not kyc.sniff(data) or len(data) > limit:
-            raise ApiError(422, "invalid_image", message)
-    feats = facecheck.features(facecheck.measure(body.frames, body.reference_base64))
-    tap.open_face_case(db, user, feats, utcnow())
+    with facecheck.slot():
+        rate_limit(request, "face", 5, 3600)
+        user = current_user(db, p)
+        if not body.consent:
+            raise ApiError(422, "consent_required", "You need to agree to the face check first")
+        # The reference is the photo the ID check has just read, so it may be as large as that check allows.
+        pics = [(f, facecheck.MAX_FRAME_BYTES, "Send JPEG or PNG frames under 2 MB each") for f in body.frames]
+        if body.reference_base64:
+            pics.append((body.reference_base64, kyc.MAX_BYTES, "Send a JPEG or PNG photo of the ID under 6 MB"))
+        for b64, limit, message in pics:
+            if len(b64) > limit * 4 // 3 + 4:
+                raise ApiError(422, "invalid_image", message)
+            try:
+                data = base64.b64decode(b64, validate=True)
+            except Exception:
+                raise ApiError(422, "invalid_image", "A frame could not be read") from None
+            if not kyc.sniff(data) or len(data) > limit:
+                raise ApiError(422, "invalid_image", message)
+        consented_at = utcnow()
+        db.commit()  # hand the database connection back: the face server may take a while, and payments need the connections
+        feats = facecheck.features(facecheck.measure(body.frames, body.reference_base64 or None))
+        tap.open_face_case(db, user, feats, consented_at)
     return {"received": True, "message": "Thanks. Your face check is waiting for a review."}
 
 

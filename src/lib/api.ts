@@ -219,6 +219,9 @@ export type AdminKyc = { id: string; name: string; country: string; business_typ
   payout_status: string | null; created_at: string };
 export type AdminPayment = { payment_id: string; merchant_id: string; shop: string; amount_minor: number; currency: string;
   method: string; state: string; refunded_minor: number; needs_review: boolean; created_at: string };
+/** What a face check case holds: numbers only. */
+export type FaceNumbers = { frames: number; usable: number; turn_min: number | null; turn_max: number | null; reference_given: boolean;
+  match_min: number | null; match_median: number | null; match_best: number | null; match_frames: number; match_needed: number };
 export type TapCase = { id: string; kind: 'payout_verify' | 'shop_audit' | 'document_check' | 'face_check'; shop: string | null; status: string; risk: 'low' | 'medium' | 'high';
-  recommendation: 'approve' | 'reject' | 'escalate'; decider: string; reasons: string[]; note: string | null; decided_by: string | null; created_at: string };
+  recommendation: 'approve' | 'reject' | 'escalate'; decider: string; reasons: string[]; features: Record<string, unknown>; note: string | null; decided_by: string | null; created_at: string };
 export type AdminReview = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };

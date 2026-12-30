@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { useToast } from '../lib/toast';
-import type { AdminKyc, AdminOverview, AdminPayment, AdminShop, GatewayStatus, TapCase } from '../lib/api';
+import type { AdminKyc, AdminOverview, AdminPayment, AdminShop, FaceNumbers, GatewayStatus, TapCase } from '../lib/api';
 import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
 import { Button, Field, Toggle, colors, form } from '../lib/ui';
@@ -388,6 +388,7 @@ function TapPanel() {
             </View>
             <Text style={form.mute}>{c.kind === 'payout_verify' ? 'Check payout details' : c.kind === 'document_check' ? 'Check ID document' : c.kind === 'face_check' ? 'Face check' : 'Shop audit'} · Tap suggests: {c.recommendation === 'escalate' ? 'look closely' : c.recommendation}{c.decider === 'rules+model' ? ' (with a second opinion)' : ''}</Text>
             {c.reasons.map((r, j) => <Text key={j} style={{ color: colors.ink }}>• {r}</Text>)}
+            {c.kind === 'face_check' && <FaceDetails f={c.features as FaceNumbers} />}
             {c.status === 'pending_human' ? (
               <>
                 <Field label="Your note (needed if you go against Tap)" value={notes[c.id] ?? ''} onChangeText={(v) => setNotes((n) => ({ ...n, [c.id]: v }))} />
@@ -885,3 +886,17 @@ const gw = StyleSheet.create({
   toggleWrap: { borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line },
   actions: { gap: 10 },
 });
+
+/** The measurements behind a face check, for the person who decides. */
+function FaceDetails({ f }: { f: FaceNumbers }) {
+  const n = (x: number | null) => (x === null ? 'none' : x.toFixed(2));
+  return (
+    <View style={{ gap: 2 }}>
+      <Text style={form.mute}>Clear pictures: {f.usable} of {f.frames}</Text>
+      <Text style={form.mute}>Head turn: from {n(f.turn_min)} to {n(f.turn_max)} (0 is straight ahead)</Text>
+      {f.reference_given
+        ? <Text style={form.mute}>Match to the ID photo (1 is the same picture): lowest {n(f.match_min)}, middle {n(f.match_median)}, highest {n(f.match_best)}. {f.match_frames} of {f.frames} reach {n(f.match_needed)}.</Text>
+        : <Text style={form.mute}>Match to the ID photo: not compared</Text>}
+    </View>
+  );
+}

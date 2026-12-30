@@ -9,6 +9,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, Query, Request
 import html
 
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
@@ -98,6 +99,12 @@ app.include_router(push.router)
 async def api_error_handler(_: Request, exc: ApiError):
     return JSONResponse(status_code=exc.status, headers=exc.headers,
                         content={"error": {"code": exc.code, "message": exc.message}})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_: Request, exc: RequestValidationError):
+    """FastAPI's usual answer repeats what was sent, which can be a photo or a PIN. Say only what is wrong and where."""
+    return JSONResponse(status_code=422, content={"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]})
 
 
 @app.get("/health")

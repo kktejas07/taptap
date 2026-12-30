@@ -92,7 +92,7 @@ export default function Face() {
     <ScrollView contentContainerStyle={form.wrap} keyboardShouldPersistTaps="handled">
       <Text style={form.h1}>Face check</Text>
       <Text style={form.mute}>
-        We take a few pictures while you turn your head, to check that a real person is there{withId ? ' and that you match the ID you sent' : ''}. They are measured once and deleted. We keep only the result.
+        We take a few pictures while you turn your head, to check that a real person is there{withId ? ' and that you match the ID you sent' : ''}. They are measured once and deleted. We keep the result and the measurements: how far your head turned{withId ? ' and how closely the pictures match your ID' : ''}.
       </Text>
       <View style={s.frame}>
         <CameraView ref={cam} style={StyleSheet.absoluteFill} facing="front" />

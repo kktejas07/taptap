@@ -178,6 +178,9 @@ def open_document_case(db: Session, m: Merchant | None, feats: dict, consented_a
 
 def open_face_case(db: Session, user: User, feats: dict, consented_at: datetime) -> AgentCase:
     """A new face check replaces any earlier unreviewed one. Only the measurements are stored, never a picture."""
+    db.refresh(user, with_for_update=True)  # one at a time per person, so two sent together cannot both stay open
+    if user.deleted_at:  # the account was deleted while the pictures were being measured
+        raise ApiError(403, "forbidden", "This account has been deleted")
     for old in db.scalars(select(AgentCase).where(AgentCase.user_id == user.id, AgentCase.kind == "face_check", AgentCase.status == "pending_human")):
         old.status = "superseded"
         old.history = (old.history or []) + [{"at": utcnow().isoformat(), "who": "tap", "what": "Withdrawn: a newer face check was sent"}]
@@ -223,9 +226,11 @@ def run_audit(db: Session) -> dict:
 
 
 def case_dict(c: AgentCase, shop_name: str | None = None) -> dict:
+    # A face case is nothing but measurements, and the person deciding needs to see them.
+    features = (c.evidence or {}) if c.kind == "face_check" else (c.evidence or {}).get("features", {})
     return {"id": c.id, "kind": c.kind, "merchant_id": c.merchant_id, "user_id": c.user_id, "shop": shop_name, "status": c.status, "risk": c.risk,
             "recommendation": c.recommendation, "decider": c.decider, "reasons": c.reasons or [],
-            "features": (c.evidence or {}).get("features", {}), "history": c.history or [], "note": c.note,
+            "features": features, "history": c.history or [], "note": c.note,
             "decided_by": c.decided_by, "created_at": c.created_at.isoformat()}
 
 
