@@ -130,7 +130,8 @@ def test_late_news_about_a_refund_is_never_dropped(client, paid):
     assert event(1, "refund.failed") == "noop"
     assert event(2, "refund.succeeded") == "applied"  # we called it failed, but the customer got the money
     p = get_payment(client, key, pid)
-    assert p["refunded_minor"] == 1000 and p["ledger_balance"]["provider_receivable"] == 49000 and not p["needs_review"]
+    assert p["refunded_minor"] == 1000 and p["ledger_balance"]["provider_receivable"] == 49000
+    assert p["needs_review"]  # the shop was told it failed, and may have paid the customer another way
     assert event(3, "refund.succeeded") == "noop"
     assert event(4, "refund.failed") == "applied"  # the customer's bank sent it back
     p = get_payment(client, key, pid)
@@ -239,6 +240,75 @@ def test_a_razorpay_dispute_finds_the_qr_payment_it_is_about(client, tenant, mon
         "id": "disp_1", "payment_id": "pay_RZP", "reason_code": "chargeback"}}}) == "needs_review"
     got = get_payment(client, key, p["id"])
     assert got["state"] == "captured" and got["needs_review"]
+
+
+def razorpay(monkeypatch, routes):
+    """A Razorpay whose answers we choose by path, and a way to send its webhooks."""
+    monkeypatch.setattr(get_settings(), "provider_mode", "live")
+    calls = []
+
+    def handler(req):
+        body = json.loads(req.content) if req.content else {}
+        calls.append((req.method, req.url.path, body, dict(req.url.params)))
+        out = routes[req.method, req.url.path]
+        if isinstance(out, Exception):
+            raise out
+        return httpx.Response(200, json=out) if isinstance(out, dict) else httpx.Response(out)
+
+    install_adapter(RazorpayAdapter("rzp_test_x", "s", "whsec", pos_device_id="dev_1", client=httpx.Client(transport=httpx.MockTransport(handler))))
+
+    def hook(client, event_id, name, payload):
+        body = json.dumps({"event": name, "payload": payload}).encode()
+        sig = hmac.new(b"whsec", body, hashlib.sha256).hexdigest()
+        return client.post("/v1/providers/razorpay/webhook", content=body, headers={"x-razorpay-signature": sig, "x-razorpay-event-id": event_id})
+
+    return calls, hook
+
+
+def test_disputes_and_dashboard_refunds_find_payments_made_before_ids_were_stored(client, tenant, monkeypatch):
+    routes = {("POST", "/v1/payments/qr_codes"): {"id": "qr_1", "image_url": "https://rzp.io/x.png"},
+              ("GET", "/v1/payments/qr_codes"): 503}
+    calls, hook = razorpay(monkeypatch, routes)
+    key = tenant["secret_key"]
+    pid = pay(client, key, make_merchant(client, key)["id"], 50000).json()["id"]
+    hook(client, "e1", "qr_code.credited", {"qr_code": {"entity": {"id": "qr_1"}}, "payment": {"entity": {"status": "captured"}}})
+    dispute = {"dispute": {"entity": {"id": "disp_1", "payment_id": "pay_OLD"}}}
+    assert hook(client, "e2", "payment.dispute.created", dispute).status_code == 502  # cannot tell yet: Razorpay sends it again
+    routes["GET", "/v1/payments/qr_codes"] = {"items": [{"id": "qr_1"}]}
+    assert hook(client, "e2", "payment.dispute.created", dispute).json()["outcome"] == "needs_review"
+    assert calls[-1][3] == {"payment_id": "pay_OLD"}
+
+    def refunded(event_id, rid, amount, pay_id="pay_OLD"):
+        entity = {"id": rid, "payment_id": pay_id, "amount": amount, "receipt": None, "notes": [], "status": "processed"}
+        return hook(client, event_id, "refund.processed", {"refund": {"entity": entity}}).json()["outcome"]
+
+    assert refunded("e3", "rfnd_A", 20000) == "applied" and refunded("e4", "rfnd_A", 20000) == "noop"
+    p = get_payment(client, key, pid)
+    assert (p["state"], p["refunded_minor"], len(p["refunds"])) == ("partially_refunded", 20000, 1)
+    assert refund(client, key, pid, 30001).status_code == 422  # what was refunded there cannot be refunded again here
+
+    routes["GET", "/v1/payments/qr_codes"], routes["GET", "/v1/payments/pay_OTHER"] = {"items": []}, {"order_id": None}
+    assert refunded("e5", "rfnd_B", 100, "pay_OTHER") == "unknown_refund"  # not one of ours
+    routes["GET", "/v1/payments/qr_codes"] = routes["GET", "/v1/payments/pay_OTHER"] = 400  # "no such thing": not worth a retry
+    assert refunded("e6", "rfnd_C", 100, "pay_OTHER") == "unknown_refund"
+
+
+def test_a_bill_the_card_machine_may_be_showing_stays_open(client, tenant, monkeypatch):
+    from app import gateway_settings
+    routes = {("POST", "/v1/orders"): {"id": "order_1"}, ("POST", "/v1/devices/activity"): httpx.ReadTimeout("slow")}
+    calls, hook = razorpay(monkeypatch, routes)
+    monkeypatch.setattr(get_settings(), "razorpay_pos_enabled", True)
+    monkeypatch.setattr(gateway_settings, "effective", lambda e=gateway_settings.effective(): e | {"razorpay_pos_enabled": True})
+    key = tenant["secret_key"]
+    m = make_merchant(client, key)["id"]
+    r = pay(client, key, m, 50000, method="card_tap")
+    assert r.status_code == 201 and r.json()["state"] == "requires_action"
+    routes["POST", "/v1/devices/activity"] = {}
+    assert client.post(f"/v1/payments/{r.json()['id']}/cancel", headers=auth(key)).json()["state"] == "cancelled"
+    assert calls[-1][2]["action"] == "close_checkout"
+
+    routes["POST", "/v1/devices/activity"] = 400  # a clear refusal is still a refusal
+    assert pay(client, key, m, 50000, method="card_tap").status_code == 502
 
 
 # ---- Webhooks to developers -------------------------------------------------------------------

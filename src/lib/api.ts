@@ -35,17 +35,25 @@ export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; 
 export type Device = { id: string; label: string; added_at: string };
 export type Daily = { currency: string; data: { date: string; payments_captured: number; gross_minor: number; refunded_minor: number; net_minor: number }[] };
 
+const lostAnswer = () => new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+
+/** The answer as data. An answer that arrived cut short counts as lost: it says nothing about what happened. */
+async function readAnswer<T>(res: Response): Promise<T> {
+  const data = await res.json().catch(() => undefined);
+  if (!res.ok) throw new ApiFailure(res.status, data?.error?.code ?? 'error', data?.error?.message ?? `Request failed (${res.status})`);
+  if (data === undefined || data === null) throw lostAnswer();
+  return data as T;
+}
+
 /** Calls that need no session: sign-in codes and joining a shop. */
 export async function publicGet<T>(baseUrl: string, path: string): Promise<T> {
   let res: Response;
   try {
     res = await fetch(baseUrl.replace(/\/+$/, '') + path);
   } catch {
-    throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+    throw lostAnswer();
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiFailure(res.status, data?.error?.code ?? 'error', data?.error?.message ?? `Request failed (${res.status})`);
-  return data as T;
+  return readAnswer<T>(res);
 }
 
 export async function publicPost<T>(baseUrl: string, path: string, body: unknown): Promise<T> {
@@ -53,11 +61,9 @@ export async function publicPost<T>(baseUrl: string, path: string, body: unknown
   try {
     res = await fetch(baseUrl.replace(/\/+$/, '') + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch {
-    throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+    throw lostAnswer();
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiFailure(res.status, data?.error?.code ?? 'error', data?.error?.message ?? `Request failed (${res.status})`);
-  return data as T;
+  return readAnswer<T>(res);
 }
 export type SignedIn = { token: string; role: 'owner' | 'staff'; user?: User; merchant: Merchant | null };
 
@@ -73,11 +79,19 @@ export class TapPayApi {
     try {
       res = await fetch(this.cfg.baseUrl.replace(/\/$/, '') + path, { ...init, headers });
     } catch {
-      throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+      throw lostAnswer();
     }
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiFailure(res.status, body?.error?.code ?? 'error', body?.error?.message ?? `Request failed (${res.status})`);
-    return body as T;
+    return readAnswer<T>(res);
+  }
+
+  /** Close a bill before asking for the same money another way. Refuses if money has reached it, even after it was closed. */
+  async closeBill(id: string): Promise<void> {
+    await this.cancelPayment(id).catch(async (e) => {
+      // Already closed (declined, or by an earlier try whose answer was lost) is fine. Paid or unknown is not.
+      const bill = await this.getPayment(id);
+      if (bill.needs_review) throw new ApiFailure(409, 'already_paid', 'Money already arrived for this bill. Do not charge again. Open it under Payments and check it first.');
+      if (bill.state !== 'cancelled' && bill.state !== 'declined') throw e;
+    });
   }
 
   createPayment(amountMinor: number, method: 'upi_qr' | 'card_tap' | 'taptap', idempotencyKey: string, reference?: string, payCode?: string) {
@@ -129,7 +143,7 @@ export class TapPayApi {
     let res: Response;
     try {
       res = await fetch(`${this.cfg.baseUrl.replace(/\/$/, '')}/v1/merchants/${this.cfg.merchantId}/export.csv?from=${from}&to=${to}`, { headers: { Authorization: `Bearer ${this.cfg.deviceToken}` } });
-    } catch { throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.'); }
+    } catch { throw lostAnswer(); }
     if (!res.ok) { const b = await res.json().catch(() => ({})); throw new ApiFailure(res.status, b?.error?.code ?? 'error', b?.error?.message ?? `Request failed (${res.status})`); }
     return res.text();
   }

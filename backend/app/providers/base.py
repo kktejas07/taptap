@@ -75,6 +75,7 @@ class NormalizedEvent:
     provider_payment_ref: str | None = None  # the provider's payment id, when provider_ref is a QR code or an order
     refund_id: str | None = None
     refund_provider_ref: str | None = None
+    amount_minor: int | None = None  # of a refund
     failure_reason: str | None = None
     transfer_ref: str | None = None
     account_id: str | None = None

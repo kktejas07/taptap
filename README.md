@@ -99,6 +99,12 @@ Set them up in Dokploy and prove one restore with `backend/scripts/check_backup.
 aside. The API then asks Razorpay or Stripe what happened, and marks it `failed` only if the provider still does not know it after 15
 minutes. PhonePe refunds are settled by its webhook only.
 
+A refund made in the Razorpay or Stripe dashboard is booked here too when its webhook arrives. If the provider first says a refund
+failed and later that it succeeded, it is booked and the payment is flagged for a person to check.
+
+Known gap, for the card machine (`TAPPAY_RAZORPAY_POS_ENABLED`, off by default): if the API itself stops in the moment between sending
+a bill to the machine and saving it, that bill is on the machine but not in the database. Close this before switching the machine on.
+
 Developer webhooks must point to a public address. For tests against localhost set `TAPPAY_WEBHOOK_ALLOW_PRIVATE=true`.
 
 Provider webhooks: point Razorpay at `/v1/providers/razorpay/webhook` and Stripe at `/v1/providers/stripe/webhook`.

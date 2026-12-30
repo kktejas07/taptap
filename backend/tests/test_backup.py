@@ -59,7 +59,18 @@ def test_backup_restores_and_adds_up(client, tenant, tmp_path, empty, capsys):
         check_backup.main([dump(tmp_path), "--into", empty])
 
 
-def test_money_that_does_not_add_up_and_broken_files_are_noticed(client, tenant, tmp_path, empty, capsys):
+DOUBLE = """INSERT INTO ledger_entries (id, payment_id, refund_id, account, direction, amount_minor, currency, created_at)
+            SELECT id || 'x', payment_id, refund_id, account, direction, amount_minor, currency, created_at FROM ledger_entries WHERE refund_id IS NULL"""
+
+
+@pytest.mark.parametrize("damage, complaint", [
+    ("DELETE FROM ledger_entries WHERE direction = 'debit'", "every ledger posting nets to zero"),
+    (DOUBLE, "every payment is in the ledger once"),
+    ("UPDATE ledger_entries SET amount_minor = 7 WHERE refund_id IS NULL", "every payment is in the ledger once"),
+    ("DELETE FROM ledger_entries WHERE refund_id IS NOT NULL", "every refund is in the ledger once"),
+    ("UPDATE ledger_entries SET refund_id = 'ref_gone' WHERE refund_id IS NOT NULL", "the ledger names no refund that is missing"),
+])
+def test_money_that_does_not_add_up_and_broken_files_are_noticed(client, tenant, tmp_path, empty, capsys, damage, complaint):
     from app.db import engine
     key = tenant["secret_key"]
     p = pay(client, key, make_merchant(client, key)["id"], 50000).json()
@@ -68,7 +79,14 @@ def test_money_that_does_not_add_up_and_broken_files_are_noticed(client, tenant,
     broken.write_bytes(b"not a backup")
     with pytest.raises(SystemExit, match="could not be restored"):
         check_backup.main([str(broken), "--into", empty])
+    client.post("/v1/refunds", json={"payment_id": p["id"], "amount_minor": 1000}, headers=auth(key))
     with engine.begin() as c:
-        c.execute(text("DELETE FROM ledger_entries WHERE direction = 'debit'"))
+        c.execute(text(damage))
     assert check_backup.main([dump(tmp_path), "--into", empty]) == 1
-    assert "WRONG  every ledger posting nets to zero" in capsys.readouterr().out
+    assert f"WRONG  {complaint}" in capsys.readouterr().out
+
+
+def test_a_backup_without_payments_is_not_called_good(client, tenant, tmp_path, empty, capsys):
+    assert check_backup.main([dump(tmp_path), "--into", empty]) == 1
+    out = capsys.readouterr().out
+    assert "no payments in it" in out and "The backup is good" not in out
