@@ -19,7 +19,8 @@ export default function Settings() {
   }, [api]);
   if (!config) return null;
 
-  const shop = me?.merchant?.name ?? 'Your shop';
+  const isCustomer = config.role === 'customer';
+  const shop = isCustomer ? me?.user?.name || config.email || 'Your wallet' : me?.merchant?.name ?? 'Your shop';
   const bank = me?.merchant?.bank;
   const who = isOwner ? (me?.user?.name || config.email || 'Owner') : (me?.label || 'Staff phone');
   const initials = shop.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -31,7 +32,7 @@ export default function Settings() {
         <View style={s.avatar}><Text style={s.avatarText}>{initials}</Text></View>
         <View style={{ flex: 1 }}>
           <Text style={s.name}>{shop}</Text>
-          <Text style={form.mute}>{who} · {isOwner ? 'Owner' : 'Staff'} · {config.currency}</Text>
+          <Text style={form.mute}>{isCustomer ? 'Paying with Tap Tap' : `${who} · ${isOwner ? 'Owner' : 'Staff'} · ${config.currency}`}</Text>
         </View>
       </View>
 
@@ -48,23 +49,24 @@ export default function Settings() {
       )}
       <View style={form.card}>
         {isOwner && <RowLink title={t('payWithTapTap')} sub="Show your code to pay at another shop" onPress={() => router.push('/wallet')} />}
+        {isCustomer && <RowLink title="Take payments too" sub="Open a shop on this account" onPress={() => router.push('/onboarding/business')} />}
         {me?.user?.is_admin && <RowLink title="Admin dashboard" sub="All shops, volume and checks" onPress={() => router.push('/admin')} />}
         <RowLink title={t('language')} sub={lang.toUpperCase()} onPress={() => router.push('/language')} />
-        <RowLink title={t('salesByDay')} sub="The last 7 days" onPress={() => router.push('/daily')} />
-        <RowLink title={t('referShop')} sub="Share your code with another owner" onPress={() => router.push('/refer')} />
+        {!isCustomer && <RowLink title={t('salesByDay')} sub="The last 7 days" onPress={() => router.push('/daily')} />}
+        {!isCustomer && <RowLink title={t('referShop')} sub="Share your code with another owner" onPress={() => router.push('/refer')} />}
         <RowLink title={t('help')} sub="Common questions" onPress={() => router.push('/help')} />
         <RowLink title={t('terms')} onPress={() => router.push('/terms')} last />
       </View>
-      {!isOwner && <Text style={[form.mute, { textAlign: 'center' }]}>This phone can take payments and see today. It cannot refund or change bank details.</Text>}
+      {!isOwner && !isCustomer && <Text style={[form.mute, { textAlign: 'center' }]}>This phone can take payments and see today. It cannot refund or change bank details.</Text>}
 
       {confirm ? (
         <View style={{ gap: 10 }}>
-          <Text style={[form.body, { textAlign: 'center' }]}>{isOwner ? 'Sign out of this phone?' : 'Disconnect this phone from the shop? You will need a new code from the owner.'}</Text>
+          <Text style={[form.body, { textAlign: 'center' }]}>{isOwner || isCustomer ? 'Sign out of this phone?' : 'Disconnect this phone from the shop? You will need a new code from the owner.'}</Text>
           <Button title={t('yesSignOut')} onPress={leave} />
           <Button title={t('stayIn')} kind="ghost" onPress={() => setConfirm(false)} />
         </View>
       ) : <Button title={t('signOut')} kind="ghost" onPress={() => setConfirm(true)} />}
-      {isOwner && <Text accessibilityRole="button" onPress={() => router.push('/delete-account')} style={s.del}>{t('deleteAccount')}</Text>}
+      {(isOwner || isCustomer) && <Text accessibilityRole="button" onPress={() => router.push('/delete-account')} style={s.del}>{t('deleteAccount')}</Text>}
       <Text style={[form.mute, { textAlign: 'center' }]}>Tap Tap {Constants.expoConfig?.version ?? ''} · never takes a payment on its own</Text>
     </ScrollView>
   );

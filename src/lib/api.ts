@@ -11,7 +11,15 @@ export type Payment = {
   id: string; merchant_id: string; amount_minor: number; currency: string; method: string; state: string;
   provider: string; client_token: string | null; next_action: NextAction; reference: string | null;
   failure_reason: string | null; refunded_minor: number; needs_review: boolean; created_at?: string;
+  refunds?: Refund[]; // only when one payment is fetched
 };
+export type Refund = { id: string; amount_minor: number; reason: string | null; state: 'pending' | 'succeeded' | 'failed' };
+
+/** What can still be refunded: refunds the provider has not confirmed yet are already spoken for. */
+export const refundable = (p: Payment) =>
+  p.amount_minor - (p.refunds ? p.refunds.filter((r) => r.state !== 'failed').reduce((sum, r) => sum + r.amount_minor, 0) : p.refunded_minor);
+export const refundPending = (p: Payment) =>
+  (p.refunds ?? []).filter((r) => r.state === 'pending').reduce((sum, r) => sum + r.amount_minor, 0);
 
 export class ApiFailure extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -81,7 +89,7 @@ export class TapPayApi {
   simulate = (id: string, outcome: 'captured' | 'declined') => this.call<{ payment: Payment }>(`/v1/dev/payments/${id}/simulate`, { method: 'POST', body: JSON.stringify({ outcome }) });
   getPayment = (id: string) => this.call<Payment>(`/v1/payments/${id}`);
   cancelPayment = (id: string) => this.call<Payment>(`/v1/payments/${id}/cancel`, { method: 'POST' });
-  listPayments = () => this.call<{ data: Payment[] }>(`/v1/payments?merchant_id=${this.cfg.merchantId}`).then((r) => r.data);
+  listPayments = () => this.call<{ data: Payment[] }>(`/v1/payments?merchant_id=${this.cfg.merchantId}&limit=100`).then((r) => r.data);
   connectionToken = () => this.call<{ secret: string; location_id: string | null }>(`/v1/terminal/connection_token?merchant_id=${this.cfg.merchantId}`, { method: 'POST' });
   summary = () => this.call<Summary>(`/v1/merchants/${this.cfg.merchantId}/summary`);
   private send = <T,>(method: string, path: string, body?: unknown) =>
@@ -98,8 +106,8 @@ export class TapPayApi {
   joinCode = () => this.send<{ code: string; expires_in_seconds: number }>('POST', `/v1/merchants/${this.cfg.merchantId}/join_codes`);
   devices = () => this.call<{ data: Device[] }>(`/v1/merchants/${this.cfg.merchantId}/devices`).then((r) => r.data);
   revokeDevice = (id: string) => this.send<unknown>('POST', `/v1/devices/${id}/revoke`);
-  refund = (paymentId: string, amountMinor: number, reason?: string, pin?: string) =>
-    this.send<{ id: string; state: string }>('POST', '/v1/refunds', { payment_id: paymentId, amount_minor: amountMinor, reason, pin });
+  refund = (paymentId: string, amountMinor: number, idempotencyKey: string, reason?: string, pin?: string) =>
+    this.call<Refund>('/v1/refunds', { method: 'POST', idempotencyKey, body: JSON.stringify({ payment_id: paymentId, amount_minor: amountMinor, reason, pin }) });
   walletCode = () => this.send<{ code: string; expires_in_seconds: number }>('POST', '/v1/wallet/code');
   walletRequests = () => this.call<{ data: WalletRequest[] }>('/v1/wallet/requests').then((r) => r.data);
   walletHistory = () => this.call<{ data: WalletRequest[] }>('/v1/wallet/history').then((r) => r.data);
@@ -156,7 +164,7 @@ export class TapPayApi {
   limits = (country: string) => this.call<{ currency: string; no_pin_limit_minor: number | null }>(`/v1/limits?country=${country}`);
 }
 
-/** One key per charge attempt; reused on retry so a double tap or flaky network never double-charges. */
+/** One key per charge or refund. Use it through `useAttempts`, which repeats the key when an answer was lost. */
 export const newIdempotencyKey = () =>
   'idem-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 

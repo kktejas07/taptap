@@ -1,7 +1,7 @@
-import { launchCameraAsync, launchImageLibraryAsync } from 'expo-image-picker';
+import { launchCameraAsync, launchImageLibraryAsync, requestCameraPermissionsAsync } from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSession } from '../../lib/session';
 import { Button, colors, form } from '../../lib/ui';
 
@@ -20,6 +20,10 @@ export default function Documents() {
   async function send(fromCamera: boolean) {
     setBusy(true); setErr('');
     try {
+      if (fromCamera && Platform.OS !== 'web' && !(await requestCameraPermissionsAsync()).granted) {
+        setErr("Tap Tap may not use the camera. Allow it in your phone's settings, or choose a photo instead.");
+        return;
+      }
       const opts = { base64: true, quality: 0.7, mediaTypes: ['images' as const] };
       const res = fromCamera ? await launchCameraAsync(opts) : await launchImageLibraryAsync(opts);
       if (res.canceled || !res.assets?.[0]?.base64) { setBusy(false); return; }

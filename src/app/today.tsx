@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Summary } from '../lib/api';
-import { formatMinor } from '../lib/money';
+import { formatMinor, methodLabel } from '../lib/money';
 import { useSession } from '../lib/session';
 import { Button, colors } from '../lib/ui';
 
@@ -35,7 +35,7 @@ export default function Today() {
           <Row label="Gross" value={money(s.gross_minor)} />
           <Row label="Refunded" value={money(s.refunded_minor)} />
           {Object.entries(s.by_method).map(([m, v]) => (
-            <Row key={m} label={m === 'card_tap' ? 'Card tap' : 'UPI'} value={`${v.count} · ${money(v.gross_minor)}`} />
+            <Row key={m} label={methodLabel(m)} value={`${v.count} · ${money(v.gross_minor)}`} />
           ))}
           {s.rating_count > 0 && <Row label="Customer rating" value={`${s.rating_avg?.toFixed(1)} of 5 · ${s.rating_count} rated`} />}
           <Row label="Declined" value={String(s.declined)} />

@@ -15,3 +15,5 @@ export function formatMinor(minor: number, currency: string): string {
   const e = exponent(currency);
   return new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: e, maximumFractionDigits: e }).format(minor / 10 ** e);
 }
+
+export const methodLabel = (method: string) => (method === 'card_tap' ? 'Card tap' : method === 'taptap' ? 'Tap Tap' : 'UPI');

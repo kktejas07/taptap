@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useI18n } from '../lib/i18n';
-import { disablePush, enablePush, type PushResult } from '../lib/push';
+import { disablePush, enablePush, pushIsOn, type PushResult } from '../lib/push';
 import { useSession } from '../lib/session';
 import { Toggle, form } from '../lib/ui';
 
 const ITEMS: [string, string][] = [
-  ['payment_sound', 'A short tone and the amount on screen'],
   ['paid', 'Tell me when a payment succeeds (push, email, SMS, WhatsApp)'],
   ['declined', 'Tell me when a payment fails'],
   ['refunds', 'Tell me when a refund completes or fails'],
@@ -24,6 +23,7 @@ export default function Notifications() {
 
   useEffect(() => {
     let live = true;
+    pushIsOn().then((on) => { if (live && on) setPush('on'); }).catch(() => {});
     api!.me().then((m) => { if (live) setPrefs(m.user?.notifications ?? {}); }).catch((e: any) => { if (live) setErr(e.message); });
     return () => { live = false; };
   }, [api]);
