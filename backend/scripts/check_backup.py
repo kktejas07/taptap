@@ -4,7 +4,7 @@
 
 Takes the files Dokploy makes (`pg_dump -Fc | gzip`, named .sql.gz) and plain `pg_dump -Fc` files. Restores into an EMPTY
 database that you create for the test, never the live one: it stops if the database has any table in it. Needs `pg_restore`
-and `psql`, the same major version as the live server or newer. Exit code 0 means the backup is good.
+and `psql`, the same major version as the live server or newer. Exit code 0 means the backup is good: it restores, has payments in it, and they match the ledger.
 """
 from __future__ import annotations
 
@@ -28,9 +28,18 @@ MONEY = {
     "every ledger posting nets to zero": """
         SELECT payment_id, refund_id FROM ledger_entries GROUP BY payment_id, refund_id
         HAVING SUM(CASE direction WHEN 'debit' THEN amount_minor ELSE -amount_minor END) <> 0""",
-    "every paid payment is in the ledger": """
-        SELECT id FROM payments p WHERE state IN ('captured', 'partially_refunded', 'refunded')
-        AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.payment_id = p.id AND l.refund_id IS NULL)""",
+    "every payment is in the ledger once, for its amount": """
+        SELECT p.id FROM payments p LEFT JOIN ledger_entries l ON l.payment_id = p.id AND l.refund_id IS NULL
+        AND l.account = 'provider_receivable' GROUP BY p.id, p.state, p.amount_minor
+        HAVING COALESCE(SUM(CASE l.direction WHEN 'debit' THEN l.amount_minor ELSE -l.amount_minor END), 0)
+        <> CASE WHEN p.state IN ('captured', 'partially_refunded', 'refunded') THEN p.amount_minor ELSE 0 END""",
+    "every refund is in the ledger once, for its amount": """
+        SELECT r.id FROM refunds r LEFT JOIN ledger_entries l ON l.refund_id = r.id AND l.account = 'provider_receivable'
+        GROUP BY r.id, r.state, r.amount_minor
+        HAVING COALESCE(SUM(CASE l.direction WHEN 'credit' THEN l.amount_minor ELSE -l.amount_minor END), 0)
+        <> CASE WHEN r.state = 'succeeded' THEN r.amount_minor ELSE 0 END""",
+    "the ledger names no refund that is missing": """
+        SELECT refund_id FROM ledger_entries WHERE refund_id IS NOT NULL AND refund_id NOT IN (SELECT id FROM refunds)""",
     "refunded amounts match the refunds": """
         SELECT p.id FROM payments p LEFT JOIN refunds r ON r.payment_id = p.id AND r.state = 'succeeded'
         GROUP BY p.id, p.refunded_minor HAVING COALESCE(SUM(r.amount_minor), 0) <> p.refunded_minor""",
@@ -88,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
             rows = c.execute(text(query)).fetchall()
             print(f"{'ok    ' if not rows else 'WRONG '} {what}" + (f": {len(rows)} not, first {rows[0][0]}" if rows else ""))
             bad += bool(rows)
+        empty = not c.scalar(text("SELECT COUNT(*) FROM payments"))
+    if empty and not bad:
+        print("The backup restores, but there are no payments in it, so there was no money to check. If shops have taken payments, this is not the right backup.")
+        return 1
     print("The backup is good." if not bad else "The backup restores, but the money does not add up. Keep it, and look into the lines marked WRONG.")
     return 1 if bad else 0
 

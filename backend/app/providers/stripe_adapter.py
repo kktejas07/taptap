@@ -136,7 +136,7 @@ class StripeAdapter:
             kind = "refund.succeeded" if status == "succeeded" else "refund.failed" if status in ("failed", "canceled") else "ignored"
             return NormalizedEvent(
                 eid, kind, refund_id=(obj.get("metadata") or {}).get("refund_id"), refund_provider_ref=obj.get("id"),
-                failure_reason=obj.get("failure_reason"),
+                failure_reason=obj.get("failure_reason"), provider_ref=obj.get("payment_intent"), amount_minor=obj.get("amount"),
             )
         return NormalizedEvent(eid, "ignored")
 

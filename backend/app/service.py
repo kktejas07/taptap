@@ -144,13 +144,29 @@ def _close(db: Session, payment: Payment, why: str) -> bool:
 
 
 # ---------------------------------------------------------------------------------------------
-def _find_payment(db: Session, event: NormalizedEvent) -> Payment | None:
+def _find_payment(db: Session, event: NormalizedEvent, ask: str | None = None) -> Payment | None:
+    """The payment an event is about. `ask` names a provider to ask when we do not know its payment id, which is so for
+    payments made before those ids were stored."""
     if event.payment_id and (p := db.get(Payment, event.payment_id)):
         return p
     if event.provider_ref:  # a dispute names the provider's payment id, everything else the QR code or order
         return db.scalar(select(Payment).where(or_(Payment.provider_ref == event.provider_ref,
-                                                   Payment.provider_payment_ref == event.provider_ref)))
+                                                   Payment.provider_payment_ref == event.provider_ref))) or (
+            _ask_whose(db, ask, event.provider_ref) if ask else None)
     return None
+
+
+def _ask_whose(db: Session, provider: str, pay_id: str) -> Payment | None:
+    find = getattr(get_adapter(provider), "find_bill", None)
+    try:
+        bill = find(pay_id) if find else None
+    except ProviderError as exc:
+        db.rollback()  # forget the event too, so that the provider's next try is not taken for a repeat
+        raise ApiError(502, "provider_error", "Could not look up the payment, send this again later") from exc
+    payment = db.scalar(select(Payment).where(Payment.provider == provider, Payment.provider_ref == bill)) if bill else None
+    if payment:
+        payment.provider_payment_ref = pay_id
+    return payment
 
 
 _TARGET = {"payment.captured": states.CAPTURED, "payment.declined": states.DECLINED, "payment.cancelled": states.CANCELLED}
@@ -174,7 +190,7 @@ def apply_event(db: Session, provider: str, event: NormalizedEvent) -> str:
     if event.kind == "account.status":
         return _apply_account_status_event(db, event)
     if event.kind.startswith("payment.dispute."):
-        return _apply_dispute_event(db, event)
+        return _apply_dispute_event(db, provider, event)
 
     payment = _find_payment(db, event)
     if not payment:
@@ -285,7 +301,13 @@ def _settle_refund(db: Session, payment: Payment, refund: Refund, state: str, pr
     if state not in ("succeeded", "failed") or state == refund.state:
         db.commit()
         return "noop"
-    if state == "succeeded":  # also after we had written it off as failed: the customer did get the money
+    if state == "succeeded":
+        if refund.state == "failed":
+            # The customer got the money after the shop was told they had not. The two messages may also have come in the
+            # wrong order, or the shop may have paid them another way by now: book it, and have a person look.
+            payment.needs_review = True
+            record(db, payment, "refund_contradicted", {"refund_id": refund.id})
+            _emit(db, payment, "payment.needs_review")
         _finalize_refund(db, payment, refund)
     elif refund.state == "succeeded":
         # The provider took back its own "succeeded" (the customer's bank returned the money). The books are left as
@@ -316,10 +338,31 @@ def _apply_refund_event(db: Session, event: NormalizedEvent) -> str:
     if not refund and event.refund_provider_ref:
         refund = db.scalar(select(Refund).where(Refund.provider_ref == event.refund_provider_ref))
     if not refund:
-        db.commit()
-        return "unknown_refund"
+        return _apply_outside_refund(db, event)
     return _settle_refund(db, db.get(Payment, refund.payment_id), refund, event.kind.removeprefix("refund."),
                           provider_ref=event.refund_provider_ref, message=event.failure_reason)
+
+
+def _apply_outside_refund(db: Session, event: NormalizedEvent) -> str:
+    """A refund somebody made in the provider's own dashboard. Book it, or the shop could refund the same money again."""
+    payment = _find_payment(db, NormalizedEvent(event.event_id, event.kind, provider_ref=event.provider_payment_ref or event.provider_ref),
+                            ask="razorpay" if event.provider_payment_ref else None)
+    if not payment or event.kind != "refund.succeeded" or not event.refund_provider_ref or not event.amount_minor:
+        db.commit()
+        return "unknown_refund"
+    _lock(db, payment)
+    if db.scalar(select(Refund.id).where(Refund.provider_ref == event.refund_provider_ref)):
+        db.commit()
+        return "noop"
+    if payment.state not in (states.CAPTURED, states.PARTIALLY_REFUNDED):  # e.g. money that came after a cancel: never booked as income
+        record(db, payment, "refund_outside", {"provider_ref": event.refund_provider_ref, "amount_minor": event.amount_minor})
+        db.commit()
+        return "noted"
+    refund = Refund(payment_id=payment.id, amount_minor=event.amount_minor, reason="Made in the payment provider's dashboard",
+                    provider_ref=event.refund_provider_ref)
+    db.add(refund)
+    db.flush()
+    return _settle_refund(db, payment, refund, "succeeded")
 
 
 REFUND_CHECK_AFTER = timedelta(minutes=2)
@@ -393,8 +436,8 @@ def _apply_account_status_event(db: Session, event: NormalizedEvent) -> str:
     return "applied"
 
 
-def _apply_dispute_event(db: Session, event: NormalizedEvent) -> str:
-    payment = _find_payment(db, event)
+def _apply_dispute_event(db: Session, provider: str, event: NormalizedEvent) -> str:
+    payment = _find_payment(db, event, ask=provider)
     if not payment:
         db.commit()
         return "unknown_payment"

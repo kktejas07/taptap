@@ -95,9 +95,9 @@ function PaymentScreen({ id }: { id: string }) {
   // After a failed card tap, the same bill can be paid by UPI / QR in India.
   async function tryUpi() {
     if (!p) return;
-    setSwitching(true);
+    setSwitching(true); setNote('');
     try {
-      const np = await attempt('upi_qr', (key) => api!.createPayment(p.amount_minor, 'upi_qr', key));
+      const np = await attempt('upi_qr', async (key) => { await api!.closeBill(p.id); return api!.createPayment(p.amount_minor, 'upi_qr', key); });
       if (np) router.replace({ pathname: '/pay/[id]', params: { id: np.id } });
     } catch (e: any) { setNote(e?.message ?? 'Could not start UPI'); } finally { setSwitching(false); }
   }
@@ -178,8 +178,9 @@ function PaymentScreen({ id }: { id: string }) {
             ? `${p.failure_reason ? p.failure_reason + '. ' : ''}The customer's bank said no. This often means a wrong PIN, a daily limit or not enough balance. No money has moved.`
             : 'No money has moved. If the customer pays this bill later, it will be flagged for a check.'}</Text>
         </View>
-        {declined && p.method === 'taptap' && <PayAlternatives amountMinor={p.amount_minor} from="taptap" showQr onDark={false} onCreated={(nid) => router.replace({ pathname: '/pay/[id]', params: { id: nid } })} />}
+        {declined && p.method === 'taptap' && <PayAlternatives amountMinor={p.amount_minor} from="taptap" cancelId={p.id} showQr onDark={false} onCreated={(nid) => router.replace({ pathname: '/pay/[id]', params: { id: nid } })} />}
         {declined && p.method === 'card_tap' && p.currency === 'INR' && <Button title="Pay by UPI / QR instead" onPress={tryUpi} busy={switching} />}
+        {!!note && <Text style={[s.mute, { color: colors.bad, fontWeight: '700' }]}>{note}</Text>}
         <Button title={declined ? 'Try again' : 'New charge'} kind={declined && p.method === 'card_tap' && p.currency === 'INR' ? 'ghost' : undefined} onPress={home} />
       </SafeAreaView>
     );

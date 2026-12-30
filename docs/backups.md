@@ -29,8 +29,8 @@ python3 scripts/check_backup.py ~/Downloads/<file>.sql.gz --into postgresql://lo
 dropdb restore_test
 ```
 
-It restores the file into the empty test database, brings it up to date as the API would, and checks that the ledger balances, that every
-paid payment is in it and that refunds match. It refuses a database that already has tables. `The backup is good.` is the answer you want.
+It restores the file into the empty test database, brings it up to date as the API would, and checks that the ledger balances and that every
+paid payment and every refund is in it once for the right amount. A backup with no payments is not called good. It refuses a database that already has tables. `The backup is good.` is the answer you want.
 
 ## When the live database is lost or damaged
 

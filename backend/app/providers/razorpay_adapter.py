@@ -156,7 +156,12 @@ class RazorpayAdapter:
         store_id = data.store_id or self.pos_store_id or None
         if store_id:  # optional for Wireless Push; sent when the account has one
             activity["store_id"] = store_id
-        self._request("POST", "/v1/devices/activity", None, activity, key_only=True)
+        try:
+            self._request("POST", "/v1/devices/activity", None, activity, key_only=True)
+        except ProviderUnclear:
+            # The machine may be showing this bill. Keep it open, so that it is watched and has to be cancelled (which
+            # closes it on the machine) before the shop can ask for the money another way.
+            pass
         action = {"type": "show_pos_tap", "sdk": "razorpay_pos", "order_id": order_id, "device_id": device_id}
         return ProviderPayment(order_id, None, action)
 
@@ -222,6 +227,19 @@ class RazorpayAdapter:
             **({"reverse_all": 1} if self.route and data.merchant_account_id else {}),  # take it back from the shop's share
         })
         return ProviderRefund(body.get("id"), REFUND_STATE.get(body.get("status", "pending"), "pending"))
+
+    def find_bill(self, pay_id: str) -> str | None:
+        """The QR code or order a Razorpay payment (pay_...) belongs to, as we store it in provider_ref
+        (https://razorpay.com/docs/api/qr-codes/fetch-payment-id)."""
+        def ask(path: str, params: dict | None = None) -> dict:
+            try:
+                return self._request("GET", path, None, params=params)
+            except ProviderError as exc:
+                if str(exc).startswith("razorpay 400"):  # how Razorpay says "no such thing"
+                    return {}
+                raise
+        codes = ask("/v1/payments/qr_codes", {"payment_id": pay_id}).get("items") or []
+        return codes[0].get("id") if codes else ask(f"/v1/payments/{pay_id}").get("order_id")
 
     def find_refund(self, data: RefundInput) -> ProviderRefund | None:
         """Whether a refund we are unsure about exists at Razorpay
@@ -297,8 +315,9 @@ class RazorpayAdapter:
         if name in ("refund.processed", "refund.failed"):
             ref = (payload.get("refund") or {}).get("entity") or {}
             kind = "refund.succeeded" if name == "refund.processed" else "refund.failed"
-            return NormalizedEvent(event_id, kind, refund_id=ref.get("receipt") or (ref.get("notes") or {}).get("refund_id"),
-                                   refund_provider_ref=ref.get("id"))
+            notes = ref.get("notes") if isinstance(ref.get("notes"), dict) else {}
+            return NormalizedEvent(event_id, kind, refund_id=notes.get("refund_id") or ref.get("receipt"), refund_provider_ref=ref.get("id"),
+                                   provider_payment_ref=ref.get("payment_id"), amount_minor=ref.get("amount"))
         if name in ("transfer.processed", "transfer.failed"):
             trf = (payload.get("transfer") or {}).get("entity") or {}
             notes = trf.get("notes") if isinstance(trf.get("notes"), dict) else {}
