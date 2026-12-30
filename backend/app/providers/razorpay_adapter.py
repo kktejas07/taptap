@@ -41,8 +41,10 @@ from .base import (
     ProviderError,
     ProviderPayment,
     ProviderRefund,
+    ProviderUnclear,
     RefundInput,
     WebhookVerificationError,
+    unreachable,
 )
 
 API = "https://api.razorpay.com"
@@ -82,14 +84,15 @@ class RazorpayAdapter:
             resp = self.client.request(method, f"{self.api_base}{path}", json=payload, params=params,
                                        auth=auth, headers=headers)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"razorpay unreachable: {exc}") from exc
+            raise unreachable("razorpay", exc, changes_something=method != "GET") from exc
         try:
             body = resp.json() if resp.content else {}
         except ValueError:  # a proxy/gateway error page, not JSON: report the status line below, not a 500
             body = {}
         if resp.status_code >= 400:
             err = (body.get("error") or {}) if isinstance(body, dict) else {}
-            raise ProviderError(f"razorpay {resp.status_code}: {err.get('description') or resp.text[:200]}")
+            kind = ProviderUnclear if resp.status_code >= 500 and method != "GET" else ProviderError
+            raise kind(f"razorpay {resp.status_code}: {err.get('description') or resp.text[:200]}")
         return body
 
     # ---- Adapter interface ------------------------------------------------------------------
@@ -157,17 +160,18 @@ class RazorpayAdapter:
         action = {"type": "show_pos_tap", "sdk": "razorpay_pos", "order_id": order_id, "device_id": device_id}
         return ProviderPayment(order_id, None, action)
 
-    def pos_payment_paid(self, order_id: str) -> bool:
+    def pos_payment_paid(self, order_id: str) -> str | None:
         """Poll a POS order (Razorpay's documented fallback to webhooks): paid once a card payment is
-        authorized or a UPI payment is captured on it."""
+        authorized or a UPI payment is captured on it. Returns Razorpay's payment id, or None if unpaid."""
         body = self._request("GET", f"/v1/orders/{order_id}", None, params={"expand[]": "payments"})
         items = ((body.get("payments") or {}).get("items")) or []
-        return any(i.get("status") in ("authorized", "captured") for i in items)
+        return next((i["id"] for i in items if i.get("status") in ("authorized", "captured")), None)
 
-    def qr_payment_paid(self, qr_id: str, merchant_account_id: str | None = None) -> bool:
-        """Poll a UPI QR code (fallback when qr_code.credited is missed or delayed): paid once a payment is captured."""
+    def qr_payment_paid(self, qr_id: str, merchant_account_id: str | None = None) -> str | None:
+        """Poll a UPI QR code (fallback when qr_code.credited is missed or delayed): paid once a payment is captured.
+        Returns Razorpay's payment id, or None if unpaid."""
         body = self._request("GET", f"/v1/payments/qr_codes/{qr_id}/payments", merchant_account_id)
-        return any(i.get("status") == "captured" for i in body.get("items") or [])
+        return next((i["id"] for i in body.get("items") or [] if i.get("status") == "captured"), None)
 
     def _close_pos_checkout(self, device_id: str | None) -> None:
         if not device_id:
@@ -219,6 +223,17 @@ class RazorpayAdapter:
         })
         return ProviderRefund(body.get("id"), REFUND_STATE.get(body.get("status", "pending"), "pending"))
 
+    def find_refund(self, data: RefundInput) -> ProviderRefund | None:
+        """Whether a refund we are unsure about exists at Razorpay
+        (https://razorpay.com/docs/api/refunds/fetch-multiple-refund-payment). None = Razorpay never made it."""
+        pay_id = self._razorpay_payment_id(data.payment_provider_ref, data.merchant_account_id)
+        body = self._request("GET", f"/v1/payments/{pay_id}/refunds", data.merchant_account_id, params={"count": 100})
+        for item in body.get("items") or []:
+            notes = item.get("notes") if isinstance(item.get("notes"), dict) else {}
+            if data.refund_id in (item.get("receipt"), notes.get("refund_id")):
+                return ProviderRefund(item.get("id"), REFUND_STATE.get(item.get("status", "pending"), "pending"))
+        return None
+
     def _razorpay_payment_id(self, provider_ref: str, merchant_account_id: str | None) -> str:
         if provider_ref.startswith("pay_"):
             return provider_ref
@@ -252,7 +267,7 @@ class RazorpayAdapter:
             if pay.get("status") != "captured":
                 return NormalizedEvent(event_id, "ignored")
             return NormalizedEvent(event_id, "payment.captured", payment_id=(qr.get("notes") or {}).get("payment_id"),
-                                   provider_ref=qr.get("id"))
+                                   provider_ref=qr.get("id"), provider_payment_ref=pay.get("id"))
         if name == "qr_code.closed":
             qr = (payload.get("qr_code") or {}).get("entity") or {}
             # A single-use QR also closes after being paid; never cancel a QR that received money.
@@ -278,7 +293,7 @@ class RazorpayAdapter:
             # provider_ref is our stored POS order id (or QR id from qr_code.credited), so the service finds the
             # payment even though the webhook's payment notes do not carry our payment id.
             return NormalizedEvent(event_id, "payment.captured", payment_id=payment_id,
-                                   provider_ref=pay.get("order_id"))
+                                   provider_ref=pay.get("order_id"), provider_payment_ref=pay.get("id"))
         if name in ("refund.processed", "refund.failed"):
             ref = (payload.get("refund") or {}).get("entity") or {}
             kind = "refund.succeeded" if name == "refund.processed" else "refund.failed"

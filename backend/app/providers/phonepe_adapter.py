@@ -26,8 +26,10 @@ from .base import (
     ProviderError,
     ProviderPayment,
     ProviderRefund,
+    ProviderUnclear,
     RefundInput,
     WebhookVerificationError,
+    unreachable,
 )
 
 HOSTS = {
@@ -89,10 +91,13 @@ class PhonePeAdapter:
         try:
             resp = self.client.post(f"{self.hosts['api']}{path}", json=payload, headers=headers)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"phonepe unreachable: {exc}") from exc
-        body = resp.json() if resp.content else {}
+            raise unreachable("phonepe", exc) from exc
+        try:
+            body = resp.json() if resp.content else {}
+        except ValueError:  # a proxy/gateway error page, not JSON
+            body = {}
         if resp.status_code >= 400:
-            raise ProviderError(f"phonepe {resp.status_code}: {body.get('message') or body.get('code') or resp.text[:200]}")
+            raise (ProviderUnclear if resp.status_code >= 500 else ProviderError)(f"phonepe {resp.status_code}: {body.get('message') or body.get('code') or resp.text[:200]}")
         return body
 
     # ---- Adapter interface ------------------------------------------------------------------

@@ -174,7 +174,7 @@ _ALERT_TITLES = {
 _ALERT_LINES = {
     "captured": "The payment was collected successfully.",
     "declined": "The customer's bank said no. No money has moved.",
-    "needs_review": "Money arrived after this bill was cancelled or declined. It is recorded and flagged — please check before handing over goods.",
+    "needs_review": "Either money arrived after this bill was closed, or the customer or their bank questioned the payment. Open it in the app before handing over goods or refunding.",
     "refund_succeeded": "The refund below has completed.",
     "refund_failed": "This refund did not go through. Please check it in the app.",
     "approval": "A shop is waiting for you to approve this amount in Tap Tap.",

@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     public_base_url: str = ""  # e.g. https://pay.example.com; used in receipt links. Empty = the request host
     payment_expiry_minutes: int = 20  # unpaid payments older than this are cancelled by the sweeper
     run_webhook_worker: bool = True
+    # Developer webhooks may not point into the server's own network. Turn on only to test against localhost.
+    webhook_allow_private: bool = False
     # Ceilings on all requests per minute, on top of the small limits on sign-in codes and PINs. 0 = no ceiling.
     # Many shops can share one address (mobile networks), so the address ceiling is much higher.
     rate_limit_per_key: int = 600

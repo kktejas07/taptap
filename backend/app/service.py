@@ -8,16 +8,16 @@ from __future__ import annotations
 import time
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import alerts, ledger, limits, push, settlement, states, webhooks_out
 from .config import get_settings
 from .errors import ApiError
-from .models import Merchant, Payment, PaymentEvent, ProviderEvent, Refund, utcnow
+from .models import Merchant, Payment, PaymentEvent, ProviderEvent, Refund, as_utc, utcnow
 from .providers import get_adapter, resolve_adapter
-from .providers.base import CreatePaymentInput, NormalizedEvent, ProviderError, RefundInput
+from .providers.base import CreatePaymentInput, NormalizedEvent, ProviderError, ProviderUnclear, RefundInput
 from .providers.registry import MethodUnavailable
 from .schemas import payment_dict, refund_dict
 
@@ -113,7 +113,8 @@ def reconcile_pos_payment(db: Session, payment: Payment) -> bool:
     if not paid:
         return False
     prefix = "pos-poll" if is_pos else "qr-poll"
-    apply_event(db, "razorpay", NormalizedEvent(f"{prefix}:{ref}", "payment.captured", provider_ref=ref))
+    apply_event(db, "razorpay", NormalizedEvent(f"{prefix}:{ref}", "payment.captured", provider_ref=ref,
+                                                provider_payment_ref=paid))
     return True
 
 
@@ -125,19 +126,30 @@ def cancel_payment(db: Session, payment: Payment) -> Payment:
                                              device_id=payment.merchant.pos_device_id)
     except ProviderError as exc:
         raise ApiError(502, "provider_error", str(exc)) from exc
-    payment.state = states.CANCELLED
-    record(db, payment, "cancelled")
-    _emit(db, payment, "payment.cancelled")
-    db.commit()
+    if not _close(db, payment, "cancelled") and payment.state != states.CANCELLED:
+        raise ApiError(409, "invalid_state", f"This payment was {payment.state} a moment ago, so it was not cancelled")
     return payment
+
+
+def _close(db: Session, payment: Payment, why: str) -> bool:
+    """Mark an unpaid payment cancelled, unless it was paid or closed while we were talking to the provider."""
+    _lock(db, payment)
+    open_ = payment.state in (states.CREATED, states.REQUIRES_ACTION, states.AUTHORIZED)
+    if open_:
+        payment.state = states.CANCELLED
+        record(db, payment, why)
+        _emit(db, payment, "payment.cancelled")
+    db.commit()
+    return open_
 
 
 # ---------------------------------------------------------------------------------------------
 def _find_payment(db: Session, event: NormalizedEvent) -> Payment | None:
     if event.payment_id and (p := db.get(Payment, event.payment_id)):
         return p
-    if event.provider_ref:
-        return db.scalar(select(Payment).where(Payment.provider_ref == event.provider_ref))
+    if event.provider_ref:  # a dispute names the provider's payment id, everything else the QR code or order
+        return db.scalar(select(Payment).where(or_(Payment.provider_ref == event.provider_ref,
+                                                   Payment.provider_payment_ref == event.provider_ref)))
     return None
 
 
@@ -168,7 +180,10 @@ def apply_event(db: Session, provider: str, event: NormalizedEvent) -> str:
     if not payment:
         db.commit()
         return "unknown_payment"
+    _lock(db, payment)
     target = _TARGET[event.kind]
+    if target == states.CAPTURED and event.provider_payment_ref and not payment.provider_payment_ref:
+        payment.provider_payment_ref = event.provider_payment_ref
 
     if target == states.CAPTURED and payment.state in states.DEAD_STATES:
         # Money moved after we declined or cancelled. Never drop this silently.
@@ -206,42 +221,85 @@ def apply_event(db: Session, provider: str, event: NormalizedEvent) -> str:
 
 
 # ---------------------------------------------------------------------------------------------
-def create_refund(db: Session, payment: Payment, amount_minor: int | None, reason: str | None) -> Refund:
+def _lock(db: Session, payment: Payment) -> Payment:
+    """Re-read the payment and hold its row until commit, so two requests, webhooks or polls that arrive together
+    take turns instead of both acting on the same old state. (SQLite has no row locks; it is for local work only.)"""
+    db.refresh(payment, with_for_update=True)
+    return payment
+
+
+def _refund_input(payment: Payment, refund: Refund) -> RefundInput:
+    return RefundInput(refund_id=refund.id, payment_id=payment.id, payment_provider_ref=payment.provider_ref or "",
+                       merchant_account_id=payment.merchant.provider_account_id, amount_minor=refund.amount_minor,
+                       currency=payment.currency)
+
+
+def create_refund(db: Session, payment: Payment, amount_minor: int | None, reason: str | None,
+                  idempotency_key: str | None = None) -> tuple[Refund, bool]:
+    """Returns (refund, created). A repeated idempotency key returns the original refund.
+
+    The refund is saved before the provider is called, so nothing that happens in between (a crash, a lost answer)
+    can leave money returned without a record of it. When the provider's answer is lost the refund stays pending,
+    its amount stays reserved, and `reconcile_refunds` finds out what really happened.
+    """
+    _lock(db, payment)
+    refunds = db.scalars(select(Refund).where(Refund.payment_id == payment.id)).all()
+    if idempotency_key and (old := next((r for r in refunds if r.idempotency_key == idempotency_key), None)):
+        db.commit()
+        if amount_minor is not None and amount_minor != old.amount_minor:
+            raise ApiError(409, "idempotency_conflict", "This Idempotency-Key was used with a different amount")
+        return old, False
     if payment.state not in (states.CAPTURED, states.PARTIALLY_REFUNDED):
         raise ApiError(409, "invalid_state", f"A {payment.state} payment cannot be refunded")
-    reserved = sum(r.amount_minor for r in payment.refunds if r.state != "failed")
-    available = payment.amount_minor - reserved
+    available = payment.amount_minor - sum(r.amount_minor for r in refunds if r.state != "failed")
     amount = amount_minor if amount_minor is not None else available
     if amount <= 0 or amount > available:
         raise ApiError(422, "invalid_amount", f"Refundable amount remaining is {available}")
 
-    refund = Refund(payment_id=payment.id, amount_minor=amount, reason=reason)
-    refund.payment = payment
+    refund = Refund(payment_id=payment.id, amount_minor=amount, reason=reason, idempotency_key=idempotency_key)
     db.add(refund)
     db.flush()
-    try:
-        result = get_adapter(payment.provider).refund(RefundInput(
-            refund_id=refund.id, payment_id=payment.id, payment_provider_ref=payment.provider_ref or "",
-            merchant_account_id=payment.merchant.provider_account_id, amount_minor=amount, currency=payment.currency))
-    except ProviderError as exc:
-        refund.state = "failed"
-        record(db, payment, "refund_failed", {"refund_id": refund.id, "message": str(exc)[:300]})
-        db.commit()
-        alerts.notify_refund(db, payment, refund, "refund_failed")
-        raise ApiError(502, "provider_error", str(exc)) from exc
-
-    refund.provider_ref = result.provider_ref
     record(db, payment, "refund_requested", {"refund_id": refund.id, "amount_minor": amount})
-    if result.state == "succeeded":
-        _finalize_refund(db, payment, refund)
-    elif result.state == "failed":
-        refund.state = "failed"
     db.commit()
-    if refund.state == "succeeded":
-        alerts.notify_refund(db, payment, refund, "refund_succeeded")
-    elif refund.state == "failed":
-        alerts.notify_refund(db, payment, refund, "refund_failed")
-    return refund
+
+    try:
+        result = get_adapter(payment.provider).refund(_refund_input(payment, refund))
+    except ProviderUnclear as exc:
+        record(db, payment, "refund_unconfirmed", {"refund_id": refund.id, "message": str(exc)[:300]})
+        db.commit()
+        return refund, True
+    except ProviderError as exc:
+        _settle_refund(db, payment, refund, "failed", message=str(exc))
+        raise ApiError(502, "provider_error", str(exc)) from exc
+    _settle_refund(db, payment, refund, result.state, provider_ref=result.provider_ref)
+    return refund, True
+
+
+def _settle_refund(db: Session, payment: Payment, refund: Refund, state: str, provider_ref: str | None = None,
+                   message: str | None = None) -> str:
+    """Record what the provider says about a refund. Safe to repeat, and safe when the webhook got here first."""
+    _lock(db, payment)
+    db.refresh(refund)
+    if provider_ref and not refund.provider_ref:
+        refund.provider_ref = provider_ref
+    if state not in ("succeeded", "failed") or state == refund.state:
+        db.commit()
+        return "noop"
+    if state == "succeeded":  # also after we had written it off as failed: the customer did get the money
+        _finalize_refund(db, payment, refund)
+    elif refund.state == "succeeded":
+        # The provider took back its own "succeeded" (the customer's bank returned the money). The books are left as
+        # they are: a person has to pay the customer another way or correct them.
+        payment.needs_review = True
+        record(db, payment, "refund_returned", {"refund_id": refund.id, "message": (message or "")[:300] or None})
+        _emit(db, payment, "payment.needs_review")
+    else:
+        refund.state = "failed"
+        record(db, payment, "refund_failed", {"refund_id": refund.id, "message": (message or "")[:300] or None})
+        webhooks_out.emit(db, payment.merchant.tenant_id, "refund.failed", refund_dict(refund))
+    db.commit()
+    alerts.notify_refund(db, payment, refund, "refund_succeeded" if state == "succeeded" else "refund_failed")
+    return "applied"
 
 
 def _finalize_refund(db: Session, payment: Payment, refund: Refund) -> None:
@@ -260,19 +318,41 @@ def _apply_refund_event(db: Session, event: NormalizedEvent) -> str:
     if not refund:
         db.commit()
         return "unknown_refund"
-    if refund.state != "pending":
-        db.commit()
-        return "noop"
-    payment = db.get(Payment, refund.payment_id)
-    if event.kind == "refund.succeeded":
-        _finalize_refund(db, payment, refund)
-    else:
-        refund.state = "failed"
-        record(db, payment, "refund_failed", {"refund_id": refund.id})
-        webhooks_out.emit(db, payment.merchant.tenant_id, "refund.failed", refund_dict(refund))
-    db.commit()
-    alerts.notify_refund(db, payment, refund, "refund_succeeded" if refund.state == "succeeded" else "refund_failed")
-    return "applied"
+    return _settle_refund(db, db.get(Payment, refund.payment_id), refund, event.kind.removeprefix("refund."),
+                          provider_ref=event.refund_provider_ref, message=event.failure_reason)
+
+
+REFUND_CHECK_AFTER = timedelta(minutes=2)
+REFUND_GIVE_UP_AFTER = timedelta(minutes=15)  # not at the provider by now: the request never got there
+_refund_checks: dict[str, tuple[datetime, timedelta]] = {}  # refund id -> next check, wait before the one after
+
+
+def reconcile_refunds(db: Session, now: datetime | None = None) -> int:
+    """Ask the provider about refunds that are still pending, in case the answer or the webhook was lost.
+    Checks each one less and less often, down to once an hour. Returns how many were settled."""
+    now = now or utcnow()
+    pending = db.scalars(select(Refund).where(Refund.state == "pending", Refund.created_at < now - REFUND_CHECK_AFTER)).all()
+    for gone in _refund_checks.keys() - {r.id for r in pending}:
+        del _refund_checks[gone]
+    settled = 0
+    for refund in pending:
+        due, wait = _refund_checks.get(refund.id, (now, REFUND_CHECK_AFTER))
+        if due > now:
+            continue
+        _refund_checks[refund.id] = (now + wait, min(wait * 2, timedelta(hours=1)))
+        payment = db.get(Payment, refund.payment_id)
+        find = getattr(get_adapter(payment.provider), "find_refund", None)
+        if not find:  # this provider reports refunds by webhook only
+            continue
+        try:
+            found = find(_refund_input(payment, refund))
+        except ProviderError:
+            continue
+        if found:
+            settled += _settle_refund(db, payment, refund, found.state, provider_ref=found.provider_ref) == "applied"
+        elif not refund.provider_ref and as_utc(refund.created_at) < now - REFUND_GIVE_UP_AFTER:
+            settled += _settle_refund(db, payment, refund, "failed", message="The provider never received it") == "applied"
+    return settled
 
 
 def _apply_transfer_event(db: Session, event: NormalizedEvent) -> str:
@@ -349,11 +429,7 @@ def expire_stale(db: Session, now: datetime | None = None) -> int:
                                                  device_id=payment.merchant.pos_device_id)
         except ProviderError:
             continue
-        payment.state = states.CANCELLED
-        record(db, payment, "expired")
-        _emit(db, payment, "payment.cancelled")
-        db.commit()
-        expired += 1
+        expired += _close(db, payment, "expired")
     return expired
 
 

@@ -27,7 +27,7 @@ _PREF = {"captured": "paid", "declined": "declined", "needs_review": "needs_revi
 _SHORT = {
     "captured": "{amount} received at {shop} via Tap Tap.",
     "declined": "Tap Tap: {amount} at {shop} was declined. No money moved.",
-    "needs_review": "Tap Tap: {amount} at {shop} needs a check — money arrived after the bill closed.",
+    "needs_review": "Tap Tap: {amount} at {shop} needs a check. Open the app to see why.",
     "refund_succeeded": "Tap Tap: refund of {amount} at {shop} completed.",
     "refund_failed": "Tap Tap: refund of {amount} at {shop} failed. Please check the app.",
     "approval": "Tap Tap: {shop} is asking you to approve {amount}. Open the app to approve or decline.",
