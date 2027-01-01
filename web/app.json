@@ -23,7 +23,13 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.axiss.tappay"
+      "package": "com.axiss.tappay",
+      "permissions": [
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -37,15 +43,22 @@
       "expo-secure-store",
       [
         "expo-local-authentication",
-        { "faceIDPermission": "Tap Tap uses Face ID only to unlock the app for the shop owner." }
+        {
+          "faceIDPermission": "Tap Tap uses Face ID only to unlock the app for the shop owner."
+        }
       ],
       [
         "expo-image-picker",
-        { "photosPermission": "Tap Tap reads the photo of your ID once to check it. The photo is not kept.", "cameraPermission": "Tap Tap uses the camera to photograph your ID once. The photo is not kept." }
+        {
+          "photosPermission": "Tap Tap reads the photo of your ID once to check it. The photo is not kept.",
+          "cameraPermission": "Tap Tap uses the camera to photograph your ID once. The photo is not kept."
+        }
       ],
       [
         "expo-notifications",
-        { "color": "#2447F9" }
+        {
+          "color": "#2447F9"
+        }
       ],
       [
         "expo-camera",
@@ -69,6 +82,17 @@
           "backgroundColor": "#2447F9"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "d1410d91-861c-4ca3-86ce-909354e43e56"
+      }
+    },
+    "owner": "devendervutukuru"
   }
 }
