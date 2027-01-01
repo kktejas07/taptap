@@ -1,7 +1,6 @@
 import pytest
 from helpers import auth, pay, simulate
 
-from app import accounts
 from app.config import get_settings
 
 
@@ -9,7 +8,6 @@ from app.config import get_settings
 def dev_codes(monkeypatch):
     monkeypatch.setattr(get_settings(), "auth_dev_codes", True)
     monkeypatch.setattr(get_settings(), "admin_emails", "boss@example.com, Other@Example.com")
-    accounts._hits.clear()
 
 
 def sign_in(client, email):

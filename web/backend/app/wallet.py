@@ -16,13 +16,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import service, states
-from .accounts import _code_hash, _digits, current_user, rate_limit
+from .accounts import _code_hash, _digits, current_user
 from .auth import Principal, require_principal
 from .config import get_settings
 from .db import get_db
 from .errors import ApiError
 from .models import Merchant, PayCode, Payment, SavedMethod, User, as_utc, new_id, utcnow
 from .providers.base import NormalizedEvent
+from .ratelimit import rate_limit, rate_limit_key
 
 router = APIRouter(prefix="/v1/wallet")
 PAY_CODE_TTL = timedelta(minutes=2)
@@ -32,6 +33,7 @@ INVALID = "That Tap Tap code is wrong or has expired. Ask the customer to show a
 def resolve_pay_code(db: Session, request: Request, code: str, merchant: Merchant) -> tuple[PayCode, User]:
     """Find the customer behind a code the shop typed or scanned. The caller marks the code used."""
     rate_limit(request, "pay_code", 15, 60)  # 6 digits, 2 minutes: keep guessing slow
+    rate_limit_key(f"pay_code_shop:{merchant.id}", 30, 60)  # also when one shop guesses from many addresses
     row = db.scalar(select(PayCode).where(PayCode.code_hash == _code_hash("pay", code), PayCode.used.is_(False))
                     .order_by(PayCode.created_at.desc()).limit(1))
     if not row or as_utc(row.expires_at) < utcnow():

@@ -1,14 +1,12 @@
 import pytest
 from helpers import auth, get_payment, pay
 
-from app import accounts
 from app.config import get_settings
 
 
 @pytest.fixture(autouse=True)
 def dev_codes(monkeypatch):
     monkeypatch.setattr(get_settings(), "auth_dev_codes", True)
-    accounts._hits.clear()
 
 
 def sign_in(client, email):

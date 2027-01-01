@@ -9,8 +9,6 @@ import base64
 import hashlib
 import hmac
 import secrets
-import time
-from collections import defaultdict, deque
 from datetime import datetime, time as dtime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -25,6 +23,7 @@ from .db import get_db
 from .errors import ApiError
 from .models import ApiKey, JoinCode, LoginCode, Merchant, PhoneCode, Tenant, User, as_utc, utcnow
 from . import settlement
+from .ratelimit import pin_guard, rate_limit
 from .schemas import merchant_dict
 
 router = APIRouter(prefix="/v1")
@@ -34,20 +33,6 @@ OWNER_SESSION_TTL = timedelta(days=30)
 STAFF_DEVICE_TTL = timedelta(days=30)
 MAX_CODE_ATTEMPTS = 5
 MAX_CODES_PER_HOUR = 5
-
-
-# ---- small in-memory rate limiter (per client address; one API instance) -------------------------
-_hits: dict[str, deque] = defaultdict(deque)
-
-
-def rate_limit(request: Request, bucket: str, limit: int, per_seconds: int) -> None:
-    key = f"{bucket}:{request.client.host if request.client else 'unknown'}"
-    now, q = time.monotonic(), _hits[key]
-    while q and now - q[0] > per_seconds:
-        q.popleft()
-    if len(q) >= limit:
-        raise ApiError(429, "too_many_requests", "Too many tries. Wait a minute and try again.")
-    q.append(now)
 
 
 def _digits(n: int) -> str:
@@ -66,6 +51,14 @@ def _pin_hash(pin: str, salt: str | None = None) -> str:
 def pin_matches(stored: str, pin: str) -> bool:
     salt = stored.split("$", 1)[0]
     return hmac.compare_digest(stored, _pin_hash(pin, salt))
+
+
+def check_pin(user: User, pin: str | None, message: str) -> None:
+    if not pin:  # nothing was guessed, so it does not count as a try
+        raise ApiError(403, "wrong_pin", message)
+    with pin_guard(user.id):
+        if not pin_matches(user.pin_hash, pin):
+            raise ApiError(403, "wrong_pin", message)
 
 
 def current_user(db: Session, p: Principal) -> User:
@@ -283,8 +276,8 @@ def me_update(body: MeUpdate, p: Principal = Depends(require_principal), db: Ses
 @router.post("/me/pin")
 def me_pin(body: PinSet, p: Principal = Depends(require_principal), db: Session = Depends(get_db)):
     user = current_user(db, p)
-    if user.pin_hash and not (body.current_pin and pin_matches(user.pin_hash, body.current_pin)):
-        raise ApiError(403, "wrong_pin", "The current PIN is wrong")
+    if user.pin_hash:
+        check_pin(user, body.current_pin, "The current PIN is wrong")
     user.pin_hash = _pin_hash(body.pin)
     db.commit()
     return {"has_pin": True}

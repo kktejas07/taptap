@@ -1,12 +1,11 @@
 import { Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatMinor, toMinor } from '../lib/money';
 import { useI18n } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { Logo } from '../lib/Logo';
-import { Button, colors } from '../lib/ui';
+import { Button, colors, Screen } from '../lib/ui';
 
 export default function Charge() {
   const { ready, config, api } = useSession();
@@ -36,7 +35,7 @@ export default function Charge() {
   }
 
   return (
-    <SafeAreaView style={s.wrap}>
+    <Screen color={colors.bg} padding={20}>
       <View style={s.top}><Logo /><Text style={s.cur}>{config.currency}</Text></View>
       <Text style={s.label}>{t('amountToCollect')}</Text>
       <Text style={[s.amount, !amount && { color: colors.mute }]} accessibilityLabel={`Amount ${amount || '0'}`}>{amount || '0'}</Text>
@@ -51,11 +50,11 @@ export default function Charge() {
       </View>
       <Button title={minor ? `${t('charge')} ${formatMinor(minor, config.currency)}` : t('enterAmount')} onPress={charge} disabled={!minor} />
       <View style={s.links}>
-        <Button title={t('today')} kind="ghost" onPress={() => router.push('/today')} style={{ flex: 1 }} />
-        <Button title={t('payments')} kind="ghost" onPress={() => router.push('/history')} style={{ flex: 1 }} />
-        <Button title={t('settings')} kind="ghost" onPress={() => router.push('/settings')} style={{ flex: 1 }} />
+        <Button title={t('today')} kind="ghost" onPress={() => router.push('/today')} style={s.link} />
+        <Button title={t('payments')} kind="ghost" onPress={() => router.push('/history')} style={s.link} />
+        <Button title={t('settings')} kind="ghost" onPress={() => router.push('/settings')} style={s.link} />
       </View>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -69,14 +68,15 @@ function press(a: string, k: string): string {
 }
 
 const s = StyleSheet.create({
-  wrap: { flex: 1, padding: 20, gap: 12, backgroundColor: colors.bg, justifyContent: 'space-between' },
   test: { textAlign: 'center', color: '#8A5A00', backgroundColor: '#FFF4D6', borderRadius: 10, padding: 8, fontWeight: '700' },
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   cur: { color: colors.mute, fontSize: 15, fontWeight: '600' },
   label: { textAlign: 'center', color: colors.mute, fontSize: 15 },
   amount: { textAlign: 'center', fontSize: 64, fontWeight: '800', color: colors.ink, letterSpacing: -2 },
   pad: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', direction: 'ltr' },
-  key: { width: '31%', height: 54, borderRadius: 18, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
+  link: { flex: 1, paddingHorizontal: 2 },
+  // three keys and two 10 px gaps must fit the narrowest phones (320 px)
+  key: { width: '30%', height: 54, borderRadius: 18, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
   keyText: { fontSize: 26, fontWeight: '700', color: colors.ink },
   err: { color: colors.bad, textAlign: 'center' },
   offline: { backgroundColor: '#E8EBF3', borderRadius: 16, padding: 14, gap: 2 },
