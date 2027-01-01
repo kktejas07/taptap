@@ -12,4 +12,4 @@ npm-debug.log*
 *.tsbuildinfo
 ios
 android
-backend
+web/backend
