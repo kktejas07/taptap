@@ -33,7 +33,7 @@
     },
     "web": {
       "bundler": "metro",
-      "output": "single",
+      "output": "static",
       "favicon": "./assets/favicon.png",
       "themeColor": "#2447F9",
       "description": "Take card and UPI payments on your phone."
