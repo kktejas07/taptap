@@ -1,4 +1,5 @@
 import { ScrollView, Text, View } from 'react-native';
+import { Link } from 'expo-router';
 import { form } from '../lib/ui';
 
 const POINTS = [
@@ -16,7 +17,11 @@ export default function Terms() {
       <View style={{ gap: 10 }}>
         {POINTS.map((p) => <Text key={p} style={form.body}>•  {p}</Text>)}
       </View>
-      <Text style={form.mute}>This is a plain-language summary, not the legal text. The full terms of service and privacy policy will be linked here before launch.</Text>
+      <Text style={form.mute}>
+        This is a plain-language summary. Read the full{' '}
+        <Link href="/privacy" style={{ color: '#2447F9' }}>Privacy Policy</Link> and{' '}
+        <Link href="/support" style={{ color: '#2447F9' }}>Support</Link> pages for details.
+      </Text>
     </ScrollView>
   );
 }

@@ -1,5 +1,6 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useSegments } from 'expo-router';
 import { AppState, Platform, StyleSheet, Text, View } from 'react-native';
 import { useI18n } from './i18n';
 import { useSession } from './session';
@@ -24,6 +25,7 @@ const ask = async (message: string) => {
 /** Asks for fingerprint, face or the phone's screen lock when an owner opens the app, and again after the app
  *  has been in the background for 30 seconds. Staff and customer phones are not locked. Nothing is stored but the on/off choice. */
 export function LockGate({ children }: { children: React.ReactNode }) {
+  const segments = useSegments() as string[];
   const { config } = useSession();
   const { t } = useI18n();
   const [enabled, setOn] = useState(false);
@@ -65,6 +67,8 @@ export function LockGate({ children }: { children: React.ReactNode }) {
     },
   }), [enabled, supported, t]);
 
+  // Privacy/support are public pages (also pre-rendered to static HTML): never hold them behind the lock gate.
+  if (segments[0] === 'privacy' || segments[0] === 'support') return <LockCtx.Provider value={value}>{children}</LockCtx.Provider>;
   if (!loaded) return null;
   return (
     <LockCtx.Provider value={value}>

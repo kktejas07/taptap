@@ -9,7 +9,7 @@ import { TerminalGate } from '../lib/terminal';
 import { ToastProvider } from '../lib/toast';
 
 // Screens that work without being signed in. Everything else needs a session.
-const PUBLIC = new Set(['', 'index', 'welcome', 'sign-in', 'code', 'join', 'setup', 'terms', 'help']);
+const PUBLIC = new Set(['', 'index', 'welcome', 'sign-in', 'code', 'join', 'setup', 'terms', 'help', 'privacy', 'support']);
 
 /** Waits for the saved session to load, and keeps signed-out visitors off screens that need one
  *  (for example after a reload of a deep link). */
@@ -18,8 +18,10 @@ function Gate({ children }: { children: React.ReactNode }) {
   const segments = useSegments() as string[];
   const first = segments[0] ?? '';
   const isPublicPayCode = first === 'pay' && /^\d{6}$/.test(segments[1] ?? '');
-  if (!ready) return null;
-  if (!config && !PUBLIC.has(first) && !isPublicPayCode) return <Redirect href="/" />;
+  // Public pages (privacy/support included) render straight away — they must work for signed-out
+  // visitors and be present in the pre-rendered HTML, not wait for the saved session to load.
+  if (!ready && !PUBLIC.has(first) && !isPublicPayCode) return null;
+  if (ready && !config && !PUBLIC.has(first) && !isPublicPayCode) return <Redirect href="/" />;
   return <>{children}</>;
 }
 
@@ -52,6 +54,8 @@ export default function Root() {
         <Stack.Screen name="daily" options={{ title: 'Sales by day' }} />
         <Stack.Screen name="help" options={{ title: 'Help' }} />
         <Stack.Screen name="terms" options={{ title: 'Terms and privacy' }} />
+        <Stack.Screen name="privacy" options={{ title: 'Privacy Policy' }} />
+        <Stack.Screen name="support" options={{ title: 'Support' }} />
         <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="admin" options={{ title: 'Admin dashboard' }} />
