@@ -8,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -67,6 +68,7 @@ class User(Base):
     phone: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)  # E.164, set once verified
     phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     id_review: Mapped[str | None] = mapped_column(String(12), nullable=True)  # customer ID check: reviewed | rejected
+    face_review: Mapped[str | None] = mapped_column(String(12), nullable=True)  # face check: reviewed | rejected
     kyc_doc: Mapped[str | None] = mapped_column(String(12), nullable=True)
     kyc_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     notifications: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -185,6 +187,8 @@ class Payment(Base):
     state: Mapped[str] = mapped_column(String(24), default="created", index=True)
     provider: Mapped[str] = mapped_column(String(20), default="")
     provider_ref: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    # The provider's own payment id (Razorpay pay_...), learned when it is paid. provider_ref is the QR code or order.
+    provider_payment_ref: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     client_token: Mapped[str | None] = mapped_column(String(300), nullable=True)
     transfer_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)  # Route transfer to the shop's linked account
     transfer_state: Mapped[str | None] = mapped_column(String(12), nullable=True)  # done | failed
@@ -218,10 +222,12 @@ class Feedback(Base):
 
 class Refund(Base):
     __tablename__ = "refunds"
+    __table_args__ = (Index("uq_refund_idem", "payment_id", "idempotency_key", unique=True),)
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ref"))
     payment_id: Mapped[str] = mapped_column(ForeignKey("payments.id"), index=True)
     amount_minor: Mapped[int] = mapped_column(Integer)
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
     state: Mapped[str] = mapped_column(String(12), default="pending")  # pending | succeeded | failed
     provider_ref: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -295,6 +301,8 @@ class PushToken(Base):
     user_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)  # set for signed-in people
     merchant_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)  # set for staff phones
     platform: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # The sign-in that registered this phone. Once it is signed out, removed or expired, alerts stop.
+    key_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

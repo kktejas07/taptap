@@ -33,8 +33,7 @@ export default function Accounting() {
     setBusy(true); setErr(''); setMsg('');
     try {
       const id = gstin.trim().toUpperCase();
-      await api!.updateMerchant({ tax_id: id || undefined });
-      await api!.updateMerchant({ gst_rate_bps: rate === null ? -1 : rate });
+      await api!.updateMerchant({ tax_id: id, gst_rate_bps: rate === null ? -1 : rate }); // '' clears the number
       setGstin(id); setMsg(t('saved'));
     } catch (e: any) { setErr(e.message ?? 'Could not save'); } finally { setBusy(false); }
   }

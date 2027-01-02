@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import type { Payment } from '../lib/api';
-import { formatMinor } from '../lib/money';
+import { formatMinor, methodLabel } from '../lib/money';
 import { useSession } from '../lib/session';
 import { colors } from '../lib/ui';
 
@@ -24,14 +24,16 @@ export default function History() {
 
   return (
     <FlatList data={rows} keyExtractor={(r) => r.id} refreshControl={<RefreshControl refreshing={busy} onRefresh={load} />}
-      ListEmptyComponent={<Text style={s.empty}>{err || 'No payments yet.'}</Text>}
+      ListHeaderComponent={err ? <Text accessibilityRole="alert" style={s.err}>{err} This list may be out of date.</Text> : undefined}
+      ListEmptyComponent={busy || err ? undefined : <Text style={s.empty}>No payments yet.</Text>}
+      ListFooterComponent={rows.length >= 100 ? <Text style={s.empty}>The last 100 payments. For older ones, the owner can export sales in Settings, GST and accounting.</Text> : undefined}
       renderItem={({ item }) => (
         <TouchableOpacity style={s.row} onPress={() => router.push({ pathname: '/pay/[id]', params: { id: item.id } })}>
           <View>
             <Text style={s.amt}>{formatMinor(item.amount_minor, item.currency)}</Text>
-            <Text style={s.sub}>{item.method === 'card_tap' ? 'Card tap' : item.method === 'taptap' ? 'Tap Tap' : 'UPI'}</Text>
+            <Text style={s.sub}>{methodLabel(item.method)}{item.created_at ? ` · ${new Date(item.created_at).toLocaleString()}` : ''}</Text>
           </View>
-          <Text style={[s.state, item.state === 'captured' && { color: colors.ok }, item.state === 'declined' && { color: colors.bad }]}>{item.state.replace('_', ' ')}</Text>
+          <Text style={[s.state, item.state === 'captured' && { color: colors.ok }, item.state === 'declined' && { color: colors.bad }, item.needs_review && { color: colors.warn }]}>{item.needs_review ? 'Needs a check' : item.state.replace('_', ' ')}</Text>
         </TouchableOpacity>
       )} />
   );
@@ -42,5 +44,6 @@ const s = StyleSheet.create({
   amt: { fontSize: 18, fontWeight: '600', color: colors.ink },
   sub: { color: colors.mute, marginTop: 2 },
   state: { fontWeight: '600', color: colors.mute, textTransform: 'capitalize' },
-  empty: { textAlign: 'center', color: colors.mute, marginTop: 40 },
+  err: { textAlign: 'center', color: colors.bad, padding: 14 },
+  empty: { paddingHorizontal: 20, paddingBottom: 30, textAlign: 'center', color: colors.mute, marginTop: 40 },
 });

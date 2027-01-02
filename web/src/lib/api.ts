@@ -11,7 +11,15 @@ export type Payment = {
   id: string; merchant_id: string; amount_minor: number; currency: string; method: string; state: string;
   provider: string; client_token: string | null; next_action: NextAction; reference: string | null;
   failure_reason: string | null; refunded_minor: number; needs_review: boolean; created_at?: string;
+  refunds?: Refund[]; // only when one payment is fetched
 };
+export type Refund = { id: string; amount_minor: number; reason: string | null; state: 'pending' | 'succeeded' | 'failed' };
+
+/** What can still be refunded: refunds the provider has not confirmed yet are already spoken for. */
+export const refundable = (p: Payment) =>
+  p.amount_minor - (p.refunds ? p.refunds.filter((r) => r.state !== 'failed').reduce((sum, r) => sum + r.amount_minor, 0) : p.refunded_minor);
+export const refundPending = (p: Payment) =>
+  (p.refunds ?? []).filter((r) => r.state === 'pending').reduce((sum, r) => sum + r.amount_minor, 0);
 
 export class ApiFailure extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -22,10 +30,20 @@ export type Merchant = {
   tax_id: string | null; bank: { holder: string; last4: string | null; code: string | null; upi_id: string | null; status: string } | null;
   staff_charge_limit_minor: number | null; gst_rate_bps: number | null; status: string; id_review?: string | null; id_doc?: string | null;
 };
-export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean; phone_verified?: boolean; phone_masked?: string | null; id_review?: string | null; id_doc?: string | null };
-export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null };
+export type User = { id: string; email: string; name: string | null; has_pin: boolean; notifications: Record<string, boolean>; is_admin?: boolean; phone_verified?: boolean; phone_masked?: string | null; id_review?: string | null; id_doc?: string | null; face_review?: string | null };
+export type Me = { role: 'owner' | 'staff'; user?: User; label?: string | null; merchant: Merchant | null; face_check?: boolean };
 export type Device = { id: string; label: string; added_at: string };
 export type Daily = { currency: string; data: { date: string; payments_captured: number; gross_minor: number; refunded_minor: number; net_minor: number }[] };
+
+const lostAnswer = () => new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+
+/** The answer as data. An answer that arrived cut short counts as lost: it says nothing about what happened. */
+async function readAnswer<T>(res: Response): Promise<T> {
+  const data = await res.json().catch(() => undefined);
+  if (!res.ok) throw new ApiFailure(res.status, data?.error?.code ?? 'error', data?.error?.message ?? `Request failed (${res.status})`);
+  if (data === undefined || data === null) throw lostAnswer();
+  return data as T;
+}
 
 /** Calls that need no session: sign-in codes and joining a shop. */
 export async function publicGet<T>(baseUrl: string, path: string): Promise<T> {
@@ -33,11 +51,9 @@ export async function publicGet<T>(baseUrl: string, path: string): Promise<T> {
   try {
     res = await fetch(baseUrl.replace(/\/+$/, '') + path);
   } catch {
-    throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+    throw lostAnswer();
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiFailure(res.status, data?.error?.code ?? 'error', data?.error?.message ?? `Request failed (${res.status})`);
-  return data as T;
+  return readAnswer<T>(res);
 }
 
 export async function publicPost<T>(baseUrl: string, path: string, body: unknown): Promise<T> {
@@ -45,11 +61,9 @@ export async function publicPost<T>(baseUrl: string, path: string, body: unknown
   try {
     res = await fetch(baseUrl.replace(/\/+$/, '') + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch {
-    throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+    throw lostAnswer();
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiFailure(res.status, data?.error?.code ?? 'error', data?.error?.message ?? `Request failed (${res.status})`);
-  return data as T;
+  return readAnswer<T>(res);
 }
 export type SignedIn = { token: string; role: 'owner' | 'staff'; user?: User; merchant: Merchant | null };
 
@@ -65,11 +79,19 @@ export class TapPayApi {
     try {
       res = await fetch(this.cfg.baseUrl.replace(/\/$/, '') + path, { ...init, headers });
     } catch {
-      throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.');
+      throw lostAnswer();
     }
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiFailure(res.status, body?.error?.code ?? 'error', body?.error?.message ?? `Request failed (${res.status})`);
-    return body as T;
+    return readAnswer<T>(res);
+  }
+
+  /** Close a bill before asking for the same money another way. Refuses if money has reached it, even after it was closed. */
+  async closeBill(id: string): Promise<void> {
+    await this.cancelPayment(id).catch(async (e) => {
+      // Already closed (declined, or by an earlier try whose answer was lost) is fine. Paid or unknown is not.
+      const bill = await this.getPayment(id);
+      if (bill.needs_review) throw new ApiFailure(409, 'already_paid', 'Money already arrived for this bill. Do not charge again. Open it under Payments and check it first.');
+      if (bill.state !== 'cancelled' && bill.state !== 'declined') throw e;
+    });
   }
 
   createPayment(amountMinor: number, method: 'upi_qr' | 'card_tap' | 'taptap', idempotencyKey: string, reference?: string, payCode?: string) {
@@ -81,7 +103,7 @@ export class TapPayApi {
   simulate = (id: string, outcome: 'captured' | 'declined') => this.call<{ payment: Payment }>(`/v1/dev/payments/${id}/simulate`, { method: 'POST', body: JSON.stringify({ outcome }) });
   getPayment = (id: string) => this.call<Payment>(`/v1/payments/${id}`);
   cancelPayment = (id: string) => this.call<Payment>(`/v1/payments/${id}/cancel`, { method: 'POST' });
-  listPayments = () => this.call<{ data: Payment[] }>(`/v1/payments?merchant_id=${this.cfg.merchantId}`).then((r) => r.data);
+  listPayments = () => this.call<{ data: Payment[] }>(`/v1/payments?merchant_id=${this.cfg.merchantId}&limit=100`).then((r) => r.data);
   connectionToken = () => this.call<{ secret: string; location_id: string | null }>(`/v1/terminal/connection_token?merchant_id=${this.cfg.merchantId}`, { method: 'POST' });
   summary = () => this.call<Summary>(`/v1/merchants/${this.cfg.merchantId}/summary`);
   private send = <T,>(method: string, path: string, body?: unknown) =>
@@ -98,8 +120,8 @@ export class TapPayApi {
   joinCode = () => this.send<{ code: string; expires_in_seconds: number }>('POST', `/v1/merchants/${this.cfg.merchantId}/join_codes`);
   devices = () => this.call<{ data: Device[] }>(`/v1/merchants/${this.cfg.merchantId}/devices`).then((r) => r.data);
   revokeDevice = (id: string) => this.send<unknown>('POST', `/v1/devices/${id}/revoke`);
-  refund = (paymentId: string, amountMinor: number, reason?: string, pin?: string) =>
-    this.send<{ id: string; state: string }>('POST', '/v1/refunds', { payment_id: paymentId, amount_minor: amountMinor, reason, pin });
+  refund = (paymentId: string, amountMinor: number, idempotencyKey: string, reason?: string, pin?: string) =>
+    this.call<Refund>('/v1/refunds', { method: 'POST', idempotencyKey, body: JSON.stringify({ payment_id: paymentId, amount_minor: amountMinor, reason, pin }) });
   walletCode = () => this.send<{ code: string; expires_in_seconds: number }>('POST', '/v1/wallet/code');
   walletRequests = () => this.call<{ data: WalletRequest[] }>('/v1/wallet/requests').then((r) => r.data);
   walletHistory = () => this.call<{ data: WalletRequest[] }>('/v1/wallet/history').then((r) => r.data);
@@ -121,7 +143,7 @@ export class TapPayApi {
     let res: Response;
     try {
       res = await fetch(`${this.cfg.baseUrl.replace(/\/$/, '')}/v1/merchants/${this.cfg.merchantId}/export.csv?from=${from}&to=${to}`, { headers: { Authorization: `Bearer ${this.cfg.deviceToken}` } });
-    } catch { throw new ApiFailure(0, 'network', 'Cannot reach the server. Check your connection.'); }
+    } catch { throw lostAnswer(); }
     if (!res.ok) { const b = await res.json().catch(() => ({})); throw new ApiFailure(res.status, b?.error?.code ?? 'error', b?.error?.message ?? `Request failed (${res.status})`); }
     return res.text();
   }
@@ -153,10 +175,12 @@ export class TapPayApi {
   verifyPhone = (code: string) => this.send<{ phone_verified: boolean; phone_masked: string }>('POST', '/v1/me/phone/verify', { code });
   sendDocument = (doc_type: 'aadhaar' | 'pan' | 'passport', image_base64: string) =>
     this.send<{ received: boolean; message: string }>('POST', this.cfg.role === 'customer' || !this.cfg.merchantId ? '/v1/me/documents' : `/v1/merchants/${this.cfg.merchantId}/documents`, { doc_type, image_base64, consent: true });
+  sendFace = (frames: string[], reference: string | null) =>
+    this.send<{ received: boolean; message: string }>('POST', '/v1/me/face', { frames, reference_base64: reference, consent: true });
   limits = (country: string) => this.call<{ currency: string; no_pin_limit_minor: number | null }>(`/v1/limits?country=${country}`);
 }
 
-/** One key per charge attempt; reused on retry so a double tap or flaky network never double-charges. */
+/** One key per charge or refund. Use it through `useAttempts`, which repeats the key when an answer was lost. */
 export const newIdempotencyKey = () =>
   'idem-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 
@@ -195,6 +219,9 @@ export type AdminKyc = { id: string; name: string; country: string; business_typ
   payout_status: string | null; created_at: string };
 export type AdminPayment = { payment_id: string; merchant_id: string; shop: string; amount_minor: number; currency: string;
   method: string; state: string; refunded_minor: number; needs_review: boolean; created_at: string };
-export type TapCase = { id: string; kind: 'payout_verify' | 'shop_audit' | 'document_check'; shop: string | null; status: string; risk: 'low' | 'medium' | 'high';
-  recommendation: 'approve' | 'reject' | 'escalate'; decider: string; reasons: string[]; note: string | null; decided_by: string | null; created_at: string };
+/** What a face check case holds: numbers only. */
+export type FaceNumbers = { frames: number; usable: number; turn_min: number | null; turn_max: number | null; reference_given: boolean;
+  match_min: number | null; match_median: number | null; match_best: number | null; match_frames: number; match_needed: number };
+export type TapCase = { id: string; kind: 'payout_verify' | 'shop_audit' | 'document_check' | 'face_check'; shop: string | null; status: string; risk: 'low' | 'medium' | 'high';
+  recommendation: 'approve' | 'reject' | 'escalate'; decider: string; reasons: string[]; features: Record<string, unknown>; note: string | null; decided_by: string | null; created_at: string };
 export type AdminReview = { payment_id: string; shop: string; amount_minor: number; currency: string; state: string; created_at: string };

@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     doc_llm_url: str = ""
     doc_llm_api_key: str = ""
     doc_model: str = "qwen2.5vl"
+    # Face check: a VisionaryX server YOU host (its /api/v1/ext/verify/face endpoint, an API key with the 'verify' scope).
+    # Selfie frames are sent for measuring and thrown away on both sides. Empty URL = the face check is off.
+    face_url: str = ""
+    face_key: str = ""
+    face_match_min: float = 0.35  # how closely the selfie must match the face on the ID (cosine, 0 to 1)
     tap_llm_enabled: bool = False
     # "anthropic" (Claude API) or "openai": any OpenAI-compatible server, such as a self-hosted open model on Ollama or vLLM.
     tap_llm_provider: str = "anthropic"
@@ -45,6 +50,8 @@ class Settings(BaseSettings):
     public_base_url: str = ""  # e.g. https://pay.example.com; used in receipt links. Empty = the request host
     payment_expiry_minutes: int = 20  # unpaid payments older than this are cancelled by the sweeper
     run_webhook_worker: bool = True
+    # Developer webhooks may not point into the server's own network. Turn on only to test against localhost.
+    webhook_allow_private: bool = False
     # Ceilings on all requests per minute, on top of the small limits on sign-in codes and PINs. 0 = no ceiling.
     # Many shops can share one address (mobile networks), so the address ceiling is much higher.
     rate_limit_per_key: int = 600

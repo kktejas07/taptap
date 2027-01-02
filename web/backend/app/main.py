@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import logging
 import secrets
 from contextlib import asynccontextmanager
 from datetime import date as date_type, datetime, time, timedelta, timezone
@@ -7,6 +8,8 @@ from datetime import date as date_type, datetime, time, timedelta, timezone
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, Query, Request
 import html
 
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
@@ -39,19 +42,23 @@ from .schemas import (
 from .providers.base import NormalizedEvent
 from .models import new_id
 
+log = logging.getLogger("tappay.main")
 DEVICE_TOKEN_TTL = timedelta(hours=12)
+
+
+def _run_job(job) -> None:
+    with SessionLocal() as db:
+        job(db)
 
 
 async def _webhook_worker() -> None:
     while True:
         await asyncio.sleep(30)
-        try:
-            with SessionLocal() as db:
-                await asyncio.to_thread(webhooks_out.deliver_due, db)
-                await asyncio.to_thread(service.expire_stale, db)
-                await asyncio.to_thread(summary.send_daily_summaries, db)
-        except Exception:  # keep the loop alive; failures are retried with backoff
-            pass
+        for job in (service.expire_stale, service.reconcile_refunds, webhooks_out.deliver_due, summary.send_daily_summaries):
+            try:
+                await asyncio.to_thread(_run_job, job)
+            except Exception:  # one failing job must not stop the others, and is tried again next round
+                log.exception("background job %s failed", job.__name__)
 
 
 @asynccontextmanager
@@ -92,6 +99,12 @@ app.include_router(push.router)
 async def api_error_handler(_: Request, exc: ApiError):
     return JSONResponse(status_code=exc.status, headers=exc.headers,
                         content={"error": {"code": exc.code, "message": exc.message}})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_: Request, exc: RequestValidationError):
+    """FastAPI's usual answer repeats what was sent, which can be a photo or a PIN. Say only what is wrong and where."""
+    return JSONResponse(status_code=422, content={"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]})
 
 
 @app.get("/health")
@@ -330,7 +343,7 @@ def public_receipt(token: str, db: Session = Depends(get_db)):
         return HTMLResponse("<h1>Receipt not found</h1>", status_code=404)
     amount = f"{payment.currency} {payment.amount_minor / 100:,.2f}"
     refunded = f"<tr><td>Refunded</td><td>{payment.currency} {payment.refunded_minor / 100:,.2f}</td></tr>" if payment.refunded_minor else ""
-    method = "Card tap" if payment.method == "card_tap" else "UPI"
+    method = {"card_tap": "Card tap", "taptap": "Tap Tap"}.get(payment.method, "UPI")
     paid_at = payment.created_at.strftime("%d %b %Y, %H:%M UTC")
     return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>Receipt from {html.escape(payment.merchant.name)}</title>
@@ -368,21 +381,26 @@ def cancel_payment(payment_id: str, background: BackgroundTasks, p: Principal = 
 
 
 @app.post("/v1/refunds", status_code=201)
-def create_refund(body: RefundCreate, background: BackgroundTasks, p: Principal = Depends(require_secret),
+def create_refund(body: RefundCreate, background: BackgroundTasks,
+                  idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=8, max_length=80),
+                  p: Principal = Depends(require_secret),
                   db: Session = Depends(get_db)):
     if p.is_owner:
         user = accounts.current_user(db, p)
         if user.pin_hash:
             accounts.check_pin(user, body.pin, "Enter your owner PIN to refund")
-    refund = service.create_refund(db, _owned_payment(db, p, body.payment_id), body.amount_minor, body.reason)
+    refund, created = service.create_refund(db, _owned_payment(db, p, body.payment_id), body.amount_minor, body.reason,
+                                            idempotency_key)
     background.add_task(_deliver_now)
-    return refund_dict(refund)
+    return JSONResponse(refund_dict(refund), status_code=201 if created else 200)
 
 
 # ---- Developer webhooks ------------------------------------------------------------------------
 @app.post("/v1/webhook_endpoints", status_code=201)
 def create_webhook_endpoint(body: WebhookEndpointCreate, p: Principal = Depends(require_secret),
                             db: Session = Depends(get_db)):
+    if webhooks_out.is_private(body.url):
+        raise ApiError(422, "invalid_url", "Use an address that is reachable on the public internet")
     ep = WebhookEndpoint(tenant_id=p.tenant.id, url=body.url, secret=f"whsec_{secrets.token_urlsafe(24)}")
     db.add(ep)
     db.commit()
@@ -402,7 +420,8 @@ async def provider_webhook(provider: str, request: Request, background: Backgrou
         event = adapter.parse_webhook(headers, body)
     except WebhookVerificationError as exc:
         raise ApiError(400, "invalid_signature", str(exc)) from exc
-    outcome = service.apply_event(db, provider, event)
+    # Off the event loop: this can wait for another request on the same payment, or call the provider.
+    outcome = await run_in_threadpool(service.apply_event, db, provider, event)
     background.add_task(_deliver_now)
     return {"received": True, "outcome": outcome}
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Redirect, Stack, useSegments } from 'expo-router';
+import { Redirect, Stack, usePathname, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { I18nProvider } from '../lib/i18n';
 import { LockGate } from '../lib/lock';
@@ -17,7 +17,7 @@ function Gate({ children }: { children: React.ReactNode }) {
   const { ready, config } = useSession();
   const segments = useSegments() as string[];
   const first = segments[0] ?? '';
-  const isPublicPayCode = first === 'pay' && /^\d{6}$/.test(segments[1] ?? '');
+  const isPublicPayCode = /^\/pay\/\d{6}$/.test(usePathname()); // segments only say '[id]'
   // Public pages (privacy/support included) render straight away — they must work for signed-out
   // visitors and be present in the pre-rendered HTML, not wait for the saved session to load.
   if (!ready && !PUBLIC.has(first) && !isPublicPayCode) return null;
@@ -46,6 +46,7 @@ export default function Root() {
         <Stack.Screen name="scan" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding/business" options={{ title: 'Your shop', headerBackVisible: false }} />
         <Stack.Screen name="onboarding/bank" options={{ title: 'Bank account' }} />
+        <Stack.Screen name="onboarding/face" options={{ title: 'Face check' }} />
         <Stack.Screen name="refund/[id]" options={{ title: 'Refund' }} />
         <Stack.Screen name="profile" options={{ title: 'Profile' }} />
         <Stack.Screen name="security" options={{ title: 'Security' }} />

@@ -14,11 +14,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
+from . import states
 from .auth import Principal, require_principal
 from .config import get_settings
 from .db import SessionLocal, get_db
 from .errors import ApiError
-from .models import Merchant, Payment, PushToken
+from .models import ApiKey, Merchant, Payment, PushToken, User, utcnow
 
 router = APIRouter(prefix="/v1")
 
@@ -36,7 +37,7 @@ def register(body: TokenIn, p: Principal = Depends(require_principal), db: Sessi
         row = PushToken(token=body.token, tenant_id=p.tenant.id)
         db.add(row)
     row.tenant_id, row.platform = p.tenant.id, body.platform
-    row.user_id = p.key.user_id
+    row.user_id, row.key_id = p.key.user_id, p.key.id
     row.merchant_id = p.key.merchant_id if p.is_device else None
     db.commit()
     return {"registered": True}
@@ -80,25 +81,36 @@ def money(amount_minor: int, currency: str) -> str:
     return f"{symbol}{amount_minor / 100:,.2f}"
 
 
-def _shop_tokens(db: Session, merchant: Merchant) -> list[str]:
-    """The owner's phones and the staff phones of this shop."""
-    return list(db.scalars(select(PushToken.token).where(
-        PushToken.tenant_id == merchant.tenant_id, or_(PushToken.merchant_id.is_(None), PushToken.merchant_id == merchant.id))))
+def _signed_in():
+    """Only phones whose sign-in still works. Phones registered before sign-ins were noted (no key_id) are kept."""
+    live = select(ApiKey.id).where(ApiKey.revoked.is_(False), or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > utcnow()))
+    return or_(PushToken.key_id.is_(None), PushToken.key_id.in_(live))
+
+
+def _shop_tokens(db: Session, merchant: Merchant, pref: str) -> list[str]:
+    """The owner's phones, unless they switched this kind of alert off, and the staff phones of this shop."""
+    rows = db.execute(select(PushToken.token, User.notifications).outerjoin(User, User.id == PushToken.user_id).where(
+        PushToken.tenant_id == merchant.tenant_id, _signed_in(),
+        or_(PushToken.merchant_id.is_(None), PushToken.merchant_id == merchant.id)))
+    return [token for token, prefs in rows if (prefs or {}).get(pref, True) is not False]
 
 
 def payment_paid(db: Session, payment: Payment) -> int:
-    return _send(_shop_tokens(db, payment.merchant), f"{money(payment.amount_minor, payment.currency)} received",
+    return _send(_shop_tokens(db, payment.merchant, "paid"), f"{money(payment.amount_minor, payment.currency)} received",
                  "Payment collected with Tap Tap", {"payment_id": payment.id, "type": "paid"})
 
 
 def payment_declined(db: Session, payment: Payment) -> int:
-    return _send(_shop_tokens(db, payment.merchant), "Payment not completed",
+    return _send(_shop_tokens(db, payment.merchant, "declined"), "Payment not completed",
                  f"{money(payment.amount_minor, payment.currency)} was declined", {"payment_id": payment.id, "type": "declined"})
 
 
 def payment_needs_review(db: Session, payment: Payment) -> int:
-    return _send(_shop_tokens(db, payment.merchant), "Payment needs a check",
-                 f"{money(payment.amount_minor, payment.currency)} arrived after the bill closed. Please check in the app",
+    amount = money(payment.amount_minor, payment.currency)
+    late = payment.state in states.DEAD_STATES
+    return _send(_shop_tokens(db, payment.merchant, "needs_review"), "Payment needs a check",
+                 f"{amount} arrived after the bill closed. Please check in the app" if late
+                 else f"The customer or their bank questioned a payment of {amount}. Please check in the app",
                  {"payment_id": payment.id, "type": "needs_review"})
 
 
@@ -106,6 +118,6 @@ def approval_requested(db: Session, payment: Payment) -> int:
     """Tell the customer a shop is waiting for them to approve."""
     if not payment.customer_user_id:
         return 0
-    tokens = list(db.scalars(select(PushToken.token).where(PushToken.user_id == payment.customer_user_id)))
+    tokens = list(db.scalars(select(PushToken.token).where(PushToken.user_id == payment.customer_user_id, _signed_in())))
     return _send(tokens, f"{payment.merchant.name} is asking for {money(payment.amount_minor, payment.currency)}",
                  "Open Tap Tap to approve or decline", {"payment_id": payment.id, "type": "approval"})

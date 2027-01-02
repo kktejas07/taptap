@@ -38,12 +38,12 @@ yarn-error.*
 *.tsbuildinfo
 
 # generated native folders
-/ios
-/android
+/web/ios
+/web/android
 
 # Python backend
 __pycache__/
 *.pyc
 .pytest_cache/
 *.db
-backend/.env
+web/backend/.env

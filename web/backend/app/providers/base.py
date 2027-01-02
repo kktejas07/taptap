@@ -3,9 +3,23 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Mapping, Protocol
 
+import httpx
+
 
 class ProviderError(Exception):
     """The provider rejected a call or could not be reached."""
+
+
+class ProviderUnclear(ProviderError):
+    """The request may have reached the provider but no usable answer came back (a timeout, a 5xx), so the action
+    may or may not have happened. Never treat this as a plain failure when money moves."""
+
+
+def unreachable(name: str, exc: httpx.HTTPError, changes_something: bool = True) -> ProviderError:
+    """A failed call as the right error: when the connection was never made, nothing can have happened."""
+    never_sent = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol))
+    kind = ProviderUnclear if changes_something and not never_sent else ProviderError
+    return kind(f"{name} unreachable: {exc}")
 
 
 class WebhookVerificationError(Exception):
@@ -58,8 +72,10 @@ class NormalizedEvent:
     kind: str
     payment_id: str | None = None
     provider_ref: str | None = None
+    provider_payment_ref: str | None = None  # the provider's payment id, when provider_ref is a QR code or an order
     refund_id: str | None = None
     refund_provider_ref: str | None = None
+    amount_minor: int | None = None  # of a refund
     failure_reason: str | None = None
     transfer_ref: str | None = None
     account_id: str | None = None

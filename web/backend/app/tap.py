@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .errors import ApiError
-from . import kyc
+from . import facecheck, kyc
 from . import settlement
 from .models import AgentCase, Feedback, Merchant, Payment, User, as_utc, utcnow
 
@@ -176,6 +176,25 @@ def open_document_case(db: Session, m: Merchant | None, feats: dict, consented_a
     return case
 
 
+def open_face_case(db: Session, user: User, feats: dict, consented_at: datetime) -> AgentCase:
+    """A new face check replaces any earlier unreviewed one. Only the measurements are stored, never a picture."""
+    db.refresh(user, with_for_update=True)  # one at a time per person, so two sent together cannot both stay open
+    if user.deleted_at:  # the account was deleted while the pictures were being measured
+        raise ApiError(403, "forbidden", "This account has been deleted")
+    for old in db.scalars(select(AgentCase).where(AgentCase.user_id == user.id, AgentCase.kind == "face_check", AgentCase.status == "pending_human")):
+        old.status = "superseded"
+        old.history = (old.history or []) + [{"at": utcnow().isoformat(), "who": "tap", "what": "Withdrawn: a newer face check was sent"}]
+    a = facecheck.rules(feats)
+    rec = RECOMMEND[a["risk"]]
+    case = AgentCase(kind="face_check", merchant_id=None, user_id=user.id, risk=a["risk"], recommendation=rec, decider="rules",
+                     reasons=a["reasons"], evidence=feats,
+                     history=[{"at": consented_at.isoformat(), "who": "owner", "what": "Agreed to the face check"},
+                              {"at": utcnow().isoformat(), "who": "tap", "what": f"Opened with recommendation: {rec}"}])
+    db.add(case)
+    db.commit()
+    return case
+
+
 def on_payout_submitted(db: Session, m: Merchant) -> AgentCase | None:
     """New payout details: any open review of the old details is withdrawn, and the new details get a fresh one."""
     fp = payout_fingerprint(m)
@@ -207,9 +226,11 @@ def run_audit(db: Session) -> dict:
 
 
 def case_dict(c: AgentCase, shop_name: str | None = None) -> dict:
+    # A face case is nothing but measurements, and the person deciding needs to see them.
+    features = (c.evidence or {}) if c.kind == "face_check" else (c.evidence or {}).get("features", {})
     return {"id": c.id, "kind": c.kind, "merchant_id": c.merchant_id, "user_id": c.user_id, "shop": shop_name, "status": c.status, "risk": c.risk,
             "recommendation": c.recommendation, "decider": c.decider, "reasons": c.reasons or [],
-            "features": (c.evidence or {}).get("features", {}), "history": c.history or [], "note": c.note,
+            "features": features, "history": c.history or [], "note": c.note,
             "decided_by": c.decided_by, "created_at": c.created_at.isoformat()}
 
 
@@ -223,8 +244,11 @@ def _decide_customer(db: Session, case: AgentCase, admin: User, decision: str, n
     note = (note or "").strip()
     if (decision == "approve") != (case.recommendation == "approve") and len(note) < 3:
         raise ApiError(422, "note_required", "Add a short reason when you go against Tap's recommendation")
-    u.id_review = "reviewed" if decision == "approve" else "rejected"
-    u.kyc_doc, u.kyc_last4 = (case.evidence or {}).get("doc_type"), (case.evidence or {}).get("number_last4")
+    if case.kind == "face_check":
+        u.face_review = "reviewed" if decision == "approve" else "rejected"
+    else:
+        u.id_review = "reviewed" if decision == "approve" else "rejected"
+        u.kyc_doc, u.kyc_last4 = (case.evidence or {}).get("doc_type"), (case.evidence or {}).get("number_last4")
     case.status = "approved" if decision == "approve" else "rejected"
     case.decided_by, case.decided_at, case.note = admin.email, utcnow(), note or None
     case.history = (case.history or []) + [{"at": utcnow().isoformat(), "who": admin.email, "what": f"{case.status}" + (f": {note}" if note else "")}]

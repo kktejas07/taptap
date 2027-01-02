@@ -1,7 +1,10 @@
-import { launchCameraAsync, launchImageLibraryAsync } from 'expo-image-picker';
+import { launchCameraAsync, launchImageLibraryAsync, requestCameraPermissionsAsync } from 'expo-image-picker';
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { useFaceCheck } from '../../lib/faceCheck';
+import { holdIdPhoto } from '../../lib/idPhoto';
+import { discardPhotoFile } from '../../lib/photoFile';
 import { useSession } from '../../lib/session';
 import { Button, colors, form } from '../../lib/ui';
 
@@ -16,14 +19,24 @@ export default function Documents() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [done, setDone] = useState(false);
+  const faceOn = useFaceCheck();
+  const toFace = useRef(false);
+  // Leaving by any way other than "Next: face check" drops the photo.
+  useEffect(() => () => { if (!toFace.current) holdIdPhoto(null); }, []);
 
   async function send(fromCamera: boolean) {
     setBusy(true); setErr('');
     try {
+      if (fromCamera && Platform.OS !== 'web' && !(await requestCameraPermissionsAsync()).granted) {
+        setErr("Tap Tap may not use the camera. Allow it in your phone's settings, or choose a photo instead.");
+        return;
+      }
       const opts = { base64: true, quality: 0.7, mediaTypes: ['images' as const] };
       const res = fromCamera ? await launchCameraAsync(opts) : await launchImageLibraryAsync(opts);
+      discardPhotoFile(res.assets?.[0]?.uri);
       if (res.canceled || !res.assets?.[0]?.base64) { setBusy(false); return; }
       await api!.sendDocument(doc, res.assets[0].base64);
+      if (faceOn) holdIdPhoto(res.assets[0].base64); // memory only, so the face check can compare against it
       setDone(true);
     } catch (e: any) { setErr(e.message ?? 'Could not send the photo'); } finally { setBusy(false); }
   }
@@ -32,8 +45,9 @@ export default function Documents() {
     return (
       <ScrollView contentContainerStyle={form.wrap}>
         <Text style={form.h1}>Thanks</Text>
-        <Text style={form.mute}>Your ID is waiting for a person to review it. The photo was not saved.</Text>
-        <Button title="Done" onPress={() => router.replace(config?.role === 'customer' ? '/wallet' : '/settings')} />
+        <Text style={form.mute}>Your ID is waiting for a person to review it. The photo was not saved.{faceOn ? ' If you go on to the face check now, we compare your face with it once.' : ''}</Text>
+        {faceOn && <Button title="Next: face check" onPress={() => { toFace.current = true; router.replace('/onboarding/face'); }} />}
+        <Button title={faceOn ? 'Later' : 'Done'} kind={faceOn ? 'ghost' : undefined} onPress={() => router.replace(config?.role === 'customer' ? '/wallet' : '/settings')} />
       </ScrollView>
     );
   }

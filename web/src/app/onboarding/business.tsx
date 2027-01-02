@@ -22,12 +22,11 @@ export default function Business() {
     if (!api || !config) return;
     setBusy(true); setErr('');
     try {
-      const m = await api.createMerchant({
-        name: name.trim(), country, business_type: type, address: address.trim() || undefined,
-        tax_id: taxId.trim() || undefined, referral_code: referral.trim() || undefined,
-      });
+      const details = { name: name.trim(), business_type: type, address: address.trim() || undefined, tax_id: taxId.trim() || undefined };
+      // An earlier try may have made the shop although the answer was lost. An account has one shop, so use that one.
+      const m = (await api.me()).merchant ?? await api.createMerchant({ ...details, country, referral_code: referral.trim() || undefined });
       const lim = await api.limits(m.country);
-      await save({ ...config, merchantId: m.id, country: m.country, currency: lim.currency });
+      await save({ ...config, role: 'owner', merchantId: m.id, country: m.country, currency: lim.currency });
       router.replace('/onboarding/bank');
     } catch (e: any) { setErr(e.message ?? 'Could not save your shop'); } finally { setBusy(false); }
   }
