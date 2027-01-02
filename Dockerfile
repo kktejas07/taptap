@@ -5,7 +5,7 @@ FROM node:22-alpine AS build
 WORKDIR /app
 ENV CI=1
 
-COPY web/package.json web/package-lock.json .npmrc ./
+COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci
 
 COPY web .

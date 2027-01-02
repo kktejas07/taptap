@@ -1,5 +1,5 @@
 import React from 'react';
-import { Redirect, Stack, useSegments } from 'expo-router';
+import { Redirect, Stack, usePathname, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { I18nProvider } from '../lib/i18n';
 import { LockGate } from '../lib/lock';
@@ -17,7 +17,7 @@ function Gate({ children }: { children: React.ReactNode }) {
   const { ready, config } = useSession();
   const segments = useSegments() as string[];
   const first = segments[0] ?? '';
-  const isPublicPayCode = first === 'pay' && /^\d{6}$/.test(segments[1] ?? '');
+  const isPublicPayCode = /^\/pay\/\d{6}$/.test(usePathname()); // segments only say '[id]'
   // Public pages (privacy/support included) render straight away — they must work for signed-out
   // visitors and be present in the pre-rendered HTML, not wait for the saved session to load.
   if (!ready && !PUBLIC.has(first) && !isPublicPayCode) return null;

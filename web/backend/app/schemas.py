@@ -4,6 +4,9 @@ from pydantic import BaseModel, Field
 from .models import Merchant, Payment, Refund
 
 
+MAX_AMOUNT = 2**31 - 1  # what the database column holds
+
+
 class TenantCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     type: str = Field(default="merchant", pattern="^(merchant|platform|internal)$")
@@ -24,7 +27,7 @@ class MerchantCreate(BaseModel):
 
 class PaymentCreate(BaseModel):
     merchant_id: str
-    amount_minor: int = Field(gt=0, description="Integer minor units, e.g. paise or cents")
+    amount_minor: int = Field(gt=0, le=MAX_AMOUNT, description="Integer minor units, e.g. paise or cents")
     currency: str = Field(min_length=3, max_length=3)
     method: str = Field(default="card_tap", pattern="^(card_tap|upi_qr|upi_intent|taptap)$")
     reference: str | None = Field(default=None, max_length=120)
@@ -33,7 +36,7 @@ class PaymentCreate(BaseModel):
 
 class RefundCreate(BaseModel):
     payment_id: str
-    amount_minor: int | None = Field(default=None, gt=0, description="Omit for the full remaining amount")
+    amount_minor: int | None = Field(default=None, gt=0, le=MAX_AMOUNT, description="Omit for the full remaining amount")
     reason: str | None = Field(default=None, max_length=200)
     pin: str | None = Field(default=None, max_length=6, description="Owner PIN, required for a signed-in owner who has set one")
 
@@ -49,7 +52,7 @@ class ReceiptEmail(BaseModel):
 
 
 class WebhookEndpointCreate(BaseModel):
-    url: str = Field(pattern="^https?://")
+    url: str = Field(pattern="^https?://", max_length=500)
 
 
 class SimulateRequest(BaseModel):
@@ -78,4 +81,4 @@ def payment_dict(p: Payment) -> dict:
 
 def refund_dict(r: Refund) -> dict:
     return {"id": r.id, "object": "refund", "payment_id": r.payment_id, "amount_minor": r.amount_minor,
-            "reason": r.reason, "state": r.state}
+            "reason": r.reason, "state": r.state, "created_at": r.created_at.isoformat()}

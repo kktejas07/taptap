@@ -21,8 +21,10 @@ from .base import (
     ProviderError,
     ProviderPayment,
     ProviderRefund,
+    ProviderUnclear,
     RefundInput,
     WebhookVerificationError,
+    unreachable,
 )
 
 SIGNATURE_TOLERANCE_SECONDS = 300
@@ -41,22 +43,27 @@ class StripeAdapter:
 
     # ---- HTTP -------------------------------------------------------------------------------
     def _post(self, path: str, data: dict, account: str | None, idem: str | None = None) -> dict:
+        return self._request("POST", path, account, data=data, idem=idem)
+
+    def _request(self, method: str, path: str, account: str | None, data: dict | None = None, idem: str | None = None,
+                 params: dict | None = None) -> dict:
         headers = {"Authorization": f"Bearer {self.secret_key}"}
         if account:
             headers["Stripe-Account"] = account
         if idem:
             headers["Idempotency-Key"] = idem
         try:
-            resp = self.client.post(f"{self.api_base}{path}", data=data, headers=headers)
+            resp = self.client.request(method, f"{self.api_base}{path}", data=data, params=params, headers=headers)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"stripe unreachable: {exc}") from exc
+            raise unreachable("stripe", exc, changes_something=method != "GET") from exc
         try:
             body = resp.json() if resp.content else {}
         except ValueError:  # a proxy/gateway error page, not JSON: report the status line below, not a 500
             body = {}
         if resp.status_code >= 400:
             message = (body.get("error") or {}).get("message", resp.text[:200])
-            raise ProviderError(f"stripe {resp.status_code}: {message}")
+            kind = ProviderUnclear if resp.status_code >= 500 and method != "GET" else ProviderError
+            raise kind(f"stripe {resp.status_code}: {message}")
         return body
 
     # ---- Adapter interface ------------------------------------------------------------------
@@ -90,9 +97,22 @@ class StripeAdapter:
             data.merchant_account_id,
             idem=data.refund_id,
         )
+        return self._refund_result(body)
+
+    @staticmethod
+    def _refund_result(body: dict) -> ProviderRefund:
         status = body.get("status")
         state = "succeeded" if status == "succeeded" else "failed" if status in ("failed", "canceled") else "pending"
         return ProviderRefund(body.get("id"), state)
+
+    def find_refund(self, data: RefundInput) -> ProviderRefund | None:
+        """Whether a refund we are unsure about exists at Stripe. None = Stripe never made it."""
+        body = self._request("GET", "/v1/refunds", data.merchant_account_id,
+                             params={"payment_intent": data.payment_provider_ref, "limit": "100"})
+        for item in body.get("data") or []:
+            if (item.get("metadata") or {}).get("refund_id") == data.refund_id:
+                return self._refund_result(item)
+        return None
 
     def connection_token(self, merchant_account_id: str | None) -> str:
         return self._post("/v1/terminal/connection_tokens", {}, merchant_account_id)["secret"]
@@ -116,7 +136,7 @@ class StripeAdapter:
             kind = "refund.succeeded" if status == "succeeded" else "refund.failed" if status in ("failed", "canceled") else "ignored"
             return NormalizedEvent(
                 eid, kind, refund_id=(obj.get("metadata") or {}).get("refund_id"), refund_provider_ref=obj.get("id"),
-                failure_reason=obj.get("failure_reason"),
+                failure_reason=obj.get("failure_reason"), provider_ref=obj.get("payment_intent"), amount_minor=obj.get("amount"),
             )
         return NormalizedEvent(eid, "ignored")
 

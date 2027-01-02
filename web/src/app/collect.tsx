@@ -1,7 +1,8 @@
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { ApiFailure, newIdempotencyKey } from '../lib/api';
+import { ApiFailure } from '../lib/api';
+import { useAttempts } from '../lib/attempt';
 import { formatMinor } from '../lib/money';
 import { useSession } from '../lib/session';
 import { Button, colors, Screen } from '../lib/ui';
@@ -10,7 +11,8 @@ import { Button, colors, Screen } from '../lib/ui';
  *  UPI / QR is offered only after those do not work (on the payment screen, or here if card tap is not set up). */
 export default function Collect() {
   const { amount, code: scanned } = useLocalSearchParams<{ amount?: string; code?: string }>();
-  const { api, config } = useSession();
+  const { api, config, isOwner } = useSession();
+  const attempt = useAttempts();
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState<'' | 'wallet' | 'card' | 'upi'>('');
   const [error, setError] = useState('');
@@ -21,10 +23,12 @@ export default function Collect() {
   if (!config || !api || !Number.isInteger(minor) || minor <= 0) return <Redirect href="/" />;
 
   async function start(method: 'taptap' | 'card_tap' | 'upi_qr') {
+    if (busy) return;
     setBusy(method === 'taptap' ? 'wallet' : method === 'card_tap' ? 'card' : 'upi'); setError(''); setNeedsPayout(false);
     try {
-      const p = await api!.createPayment(minor, method, newIdempotencyKey(), undefined, method === 'taptap' ? code : undefined);
-      router.replace({ pathname: '/pay/[id]', params: { id: p.id } });
+      const payCode = method === 'taptap' ? code : undefined;
+      const p = await attempt(`${method}:${minor}:${payCode ?? ''}`, (key) => api!.createPayment(minor, method, key, undefined, payCode));
+      if (p) router.replace({ pathname: '/pay/[id]', params: { id: p.id } });
     } catch (e) {
       if (method === 'card_tap' && e instanceof ApiFailure && e.code === 'method_unavailable') setCardOff(true);
       else {
@@ -46,10 +50,10 @@ export default function Collect() {
         <Text style={s.mute}>Type the 6-digit code from their phone, or scan it. They approve on their own phone.</Text>
         <TextInput accessibilityLabel="Customer's Tap Tap code" value={code} onChangeText={(v) => setTyped(v.replace(/\D/g, '').slice(0, 6))}
           keyboardType="number-pad" placeholder="6-digit code" placeholderTextColor="#8A93A8" style={s.input} />
-        <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/scan', params: { amount: String(minor) } })} style={{ alignSelf: 'center', padding: 6 }}>
+        <Pressable accessibilityRole="button" onPress={() => { setTyped(null); router.push({ pathname: '/scan', params: { amount: String(minor) } }); }} style={{ alignSelf: 'center', padding: 6 }}>
           <Text style={s.link}>Scan their code</Text>
         </Pressable>
-        <Button title="Pay with Tap Tap wallet" onPress={() => start('taptap')} busy={busy === 'wallet'} disabled={code.length !== 6} />
+        <Button title="Pay with Tap Tap wallet" onPress={() => start('taptap')} busy={busy === 'wallet'} disabled={code.length !== 6 || !!busy} />
       </View>
 
       <View style={{ gap: 10 }}>
@@ -59,12 +63,13 @@ export default function Collect() {
                 ? 'Card tap in India needs a Razorpay POS machine (or a certified SoftPOS SDK). Use UPI / QR below.'
                 : 'Card tap is not set up on this phone yet.'}
             </Text>
-          : <Button title="No wallet: tap card or phone" onPress={() => start('card_tap')} busy={busy === 'card'} style={{ backgroundColor: '#fff' }} textColor={colors.ink} />}
+          : <Button title="No wallet: tap card or phone" onPress={() => start('card_tap')} busy={busy === 'card'} disabled={!!busy} style={{ backgroundColor: '#fff' }} textColor={colors.ink} />}
         {config.country === 'IN' && (
           <Button
             title="Pay by UPI / QR"
             onPress={() => start('upi_qr')}
             busy={busy === 'upi'}
+            disabled={!!busy}
             kind={cardOff ? 'primary' : 'ghost'}
             onDark={!cardOff}
             style={cardOff ? { backgroundColor: '#fff' } : undefined}
@@ -72,7 +77,8 @@ export default function Collect() {
           />
         )}
         {!!error && <Text style={s.warn}>{error}</Text>}
-        {needsPayout && <Button title="Add payout details" kind="ghost" onDark onPress={() => router.push('/onboarding/bank')} />}
+        {needsPayout && !isOwner && <Text style={s.warn}>Ask the shop owner to open Settings, Bank account.</Text>}
+        {needsPayout && isOwner && <Button title="Add payout details" kind="ghost" onDark onPress={() => router.push('/onboarding/bank')} />}
         <Button title="Back" kind="ghost" onDark onPress={() => router.back()} />
       </View>
     </Screen>

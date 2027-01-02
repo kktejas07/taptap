@@ -7,7 +7,7 @@
  * Where the SDK is missing (Expo Go, web) `useTapToPay().available` is false and the app falls back to UPI.
  */
 import Constants, { ExecutionEnvironment } from 'expo-constants';
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import { useSession } from './session';
 
@@ -45,22 +45,34 @@ export function useTapToPay() {
   // The SDK hook can only be called under the provider, so split by whether the SDK exists (a constant).
   const terminal = sdk && api ? sdk.useStripeTerminal() : null;
   const initialized = useRef(false);
-  const connected = useRef(false);
+  const collecting = useRef(false);
+  // The reader stays connected between sales, so what the SDK says counts, not what this screen did itself.
+  const connected = !!terminal?.connectedReader;
+
+  const cancel = useCallback(async () => {
+    if (!terminal || !collecting.current) return;
+    try { await terminal.cancelCollectPaymentMethod(); } catch { /* nothing was waiting for a card */ }
+  }, [terminal]);
+  // Leaving the screen frees the reader for the next sale.
+  const latestCancel = useRef(cancel);
+  useEffect(() => { latestCancel.current = cancel; }, [cancel]);
+  useEffect(() => () => { void latestCancel.current(); }, []);
 
   const collect = useCallback(async (clientSecret: string, simulated = false): Promise<TapResult> => {
     if (!terminal || !api) return { ok: false, message: 'Card tap needs the full app build, not Expo Go.' };
+    if (collecting.current) return { ok: true }; // already waiting for the card
+    collecting.current = true;
     try {
       if (!initialized.current) {
         const init = await terminal.initialize();
         if (init.error) return { ok: false, message: init.error.message };
         initialized.current = true;
       }
-      if (!connected.current) {
+      if (!connected) {
         const locationId = (await api.connectionToken()).location_id;
         if (!locationId) return { ok: false, message: 'This merchant has no Stripe Terminal location yet.' };
         const conn = await terminal.easyConnect({ discoveryMethod: 'tapToPay', locationId, ...(simulated ? { simulated: true } : {}) });
-        if (conn.error) return { ok: false, message: conn.error.message };
-        connected.current = true;
+        if (conn.error && String(conn.error.code) !== 'ALREADY_CONNECTED_TO_READER') return { ok: false, message: conn.error.message };
       }
       const got = await terminal.retrievePaymentIntent(clientSecret);
       if (got.error || !got.paymentIntent) return { ok: false, message: got.error?.message ?? 'Could not load the payment' };
@@ -71,8 +83,8 @@ export function useTapToPay() {
       return { ok: true }; // the server learns the final result from Stripe's webhook
     } catch (e: any) {
       return { ok: false, message: e?.message ?? 'Card tap failed' };
-    }
-  }, [terminal, api]);
+    } finally { collecting.current = false; }
+  }, [terminal, api, connected]);
 
-  return { available: !!terminal, collect };
+  return { available: !!terminal, collect, cancel };
 }

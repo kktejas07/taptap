@@ -4,16 +4,17 @@ Take card taps and UPI payments on a phone, with no card machine.
 
 | Folder | What it is |
 | --- | --- |
-| `src/`, `assets/`, `app.json` | Merchant app (Expo + React Native, Expo Router). Runs on Android, iOS and the web. |
-| `backend/` | Payments API (FastAPI, SQLAlchemy). SQLite for local work, PostgreSQL in production. |
-| `Dockerfile`, `nginx.conf` | Web build of the app, served by nginx. |
-| `backend/Dockerfile` | The API container. |
+| `web/src/`, `web/assets/`, `web/app.json` | Merchant app (Expo + React Native, Expo Router). Runs on Android, iOS and the web. |
+| `web/backend/` | Payments API (FastAPI, SQLAlchemy). SQLite for local work, PostgreSQL in production. |
+| `Dockerfile`, `web/nginx.conf` | Web build of the app, served by nginx. |
+| `web/backend/Dockerfile` | The API container. |
+| `mobile-kmp/` | A second phone app, in Kotlin Multiplatform. Early work. |
 
 ## Run locally
 
 ```bash
 # API (mock provider, no keys needed)
-cd backend
+cd web/backend
 pip install -r requirements.txt
 python3 -m pytest
 uvicorn app.main:app --port 3000       # http://localhost:3000/docs
@@ -33,7 +34,7 @@ In mock mode, `POST /v1/dev/payments/{id}/simulate {"outcome":"captured"}` plays
 
 Create two applications from this repository.
 
-**1. API** — build type Dockerfile, Dockerfile path `backend/Dockerfile`, build context `backend`, port **3000**.
+**1. API** — build type Dockerfile, Dockerfile path `web/backend/Dockerfile`, build context `web/backend`, port **3000**.
 Environment (set these in Dokploy, never in the repository):
 
 | Variable | Purpose |
@@ -58,12 +59,12 @@ Health check: `GET /health`.
 
 ### Database changes
 
-The schema is versioned with Alembic (`backend/migrations`). The API runs any missing migrations each time it starts, inside one
+The schema is versioned with Alembic (`web/backend/migrations`). The API runs any missing migrations each time it starts, inside one
 transaction on PostgreSQL, so a failed step changes nothing and the API does not start. A database made by an older version, before
 migrations existed, is picked up as it is: the first migration adds what is missing and deletes nothing. Back up the database before
 deploying a new migration.
 
-After changing `backend/app/models.py`, run this in `backend/` and commit the file it writes:
+After changing `web/backend/app/models.py`, run this in `web/backend/` and commit the file it writes:
 
 ```bash
 TAPPAY_DATABASE_URL=sqlite:///./scratch.db alembic upgrade head
@@ -88,6 +89,25 @@ address, so the container believes `X-Forwarded-For` only from a proxy on a priv
 Set `FORWARDED_ALLOW_IPS` if your proxy has a public address. If a CDN such as Cloudflare sits in front, make Traefik trust the CDN's
 addresses too, otherwise all visitors count as the CDN.
 
+### Backups
+
+Set them up in Dokploy and prove one restore with `web/backend/scripts/check_backup.py`: [`web/docs/backups.md`](web/docs/backups.md).
+
+### Refunds and lost answers
+
+`POST /v1/refunds` accepts an `Idempotency-Key`, like payments do: sending the same request again returns the first refund (200 instead of
+201). Send one, and reuse it when an answer is lost. A refund whose answer from the provider was lost stays `pending` with its amount set
+aside. The API then asks Razorpay or Stripe what happened, and marks it `failed` only if the provider still does not know it after 15
+minutes. PhonePe refunds are settled by its webhook only.
+
+A refund made in the Razorpay or Stripe dashboard is booked here too when its webhook arrives. If the provider first says a refund
+failed and later that it succeeded, it is booked and the payment is flagged for a person to check.
+
+Known gap, for the card machine (`TAPPAY_RAZORPAY_POS_ENABLED`, off by default): if the API itself stops in the moment between sending
+a bill to the machine and saving it, that bill is on the machine but not in the database. Close this before switching the machine on.
+
+Developer webhooks must point to a public address. For tests against localhost set `TAPPAY_WEBHOOK_ALLOW_PRIVATE=true`.
+
 Provider webhooks: point Razorpay at `/v1/providers/razorpay/webhook` and Stripe at `/v1/providers/stripe/webhook`.
 
 ## Accounts
@@ -107,7 +127,7 @@ provider, or UPI); that step is not built, so the API answers `method_unavailabl
 
 ## Scanning the customer's code
 
-On the charge screen, "Scan the customer's code" opens the camera (`src/app/scan.tsx`). The customer's Pay with Tap Tap screen shows a
+On the charge screen, "Scan the customer's code" opens the camera (`web/src/app/scan.tsx`). The customer's Pay with Tap Tap screen shows a
 QR holding `taptap:` and the 6 digits; a good read returns to the charge screen with the code filled in, and the shop can still type over it.
 Tested in a browser with a fake camera: the camera shows the QR and a scanned code fills the box. The final decode of the QR was not seen
 because the test sandbox blocks the scanner download the web build needs; try it on a real phone. Camera access is only asked for when the
@@ -116,7 +136,7 @@ shop opens the scan screen.
 ## UPI tap (trial, not tested on a phone)
 
 On an Android build, while a UPI QR is on screen the shop's phone also answers NFC taps with the same UPI link
-(`modules/upi-tap`, a small native module that behaves like a read-only NFC tag). A customer could then tap their Android
+(`web/modules/upi-tap`, a small native module that behaves like a read-only NFC tag). A customer could then tap their Android
 phone instead of scanning. It compiles in the Android build, but has never been run on a device. NPCI only certifies bank-issued NFC tags, so
 PhonePe, Google Pay and other apps may ignore the tap. The QR always stays on screen, and nothing changes on iPhone, the web
 or Expo Go.
@@ -131,8 +151,8 @@ or Expo Go.
 npx eas-cli@latest build --platform android
 ```
 
-The Android app needs Android 8 or newer, because the Stripe Terminal library does (`minSdkVersion` in `app.json`).
-Steps for trying it on real phones: `docs/phone-test.md`.
+The Android app needs Android 8 or newer, because the Stripe Terminal library does (`minSdkVersion` in `web/app.json`).
+Steps for trying it on real phones: `web/docs/phone-test.md`.
 
 Card tap on the phone (Stripe) needs a native dev build (not Expo Go), a Stripe account with Terminal, and an NFC phone — see "Demo accounts and manual tap testing" above for Android, iPhone and the India/Razorpay POS paths.
 The web build stores the device token in the browser's local storage; phones use the OS keystore.
@@ -148,7 +168,7 @@ Not verified: real Razorpay, PhonePe, Stripe or Postal calls (tested against moc
 
 ## Before taking real money
 
-Follow the "Going live: real payments" checklist below (env, webhook subscriptions, one test-mode tap per gateway). Set up database backups first.
+Follow the "Going live: real payments" checklist below (env, webhook subscriptions, one test-mode tap per gateway). Set up database backups first (`web/docs/backups.md`).
 Not built yet: bank verification and payouts (these go through the payment provider's onboarding; only the last 4 digits of the account are kept).
 
 ## Alerts, app lock, languages, GST (new)
@@ -180,7 +200,7 @@ Document check (`POST /v1/merchants/{id}/documents`, app screen "ID check"): a p
 - The photo lives in memory for one request. It is not written to disk, the database or logs, and it is never sent anywhere except your own model server.
 - Kept: document type, the last 4 characters of the number, and the check results. Not kept: the image, the full number, the name read from it.
 - The model's reading is untrusted. Text inside a photo cannot change a result; the model only supplies fields to fixed checks, and a person approves or rejects. This is a consistency check, not proof of identity. For real verification (DigiLocker, face liveness) use a KYC vendor.
-- Before real use, compare models on sample IDs (blank or masked ones): `python backend/scripts/doc_model_eval.py ./samples --url http://localhost:8000/v1 --model <name>`. See the script header for file naming.
+- Before real use, compare models on sample IDs (blank or masked ones): `python web/backend/scripts/doc_model_eval.py ./samples --url http://localhost:8000/v1 --model <name>`. See the script header for file naming.
 - The owner must tick consent first. Confirm retention and Aadhaar handling rules with a lawyer before launch.
 
 Phone check: `POST /v1/me/phone/start` and `/verify` (E.164 numbers). The code is emailed through Postal, not sent by SMS, so it confirms the owner can read that email, not that they hold the phone. Dev codes work when `TAPPAY_AUTH_DEV_CODES=true`.
@@ -205,7 +225,7 @@ Setup: POS account + device running the Razorpay POS app, `device_id`/`store_id`
 Create demo shops (India + US, payout details filled, 12-hour phone tokens printed) against a running API:
 
 ```bash
-cd backend
+cd web/backend
 TAPPAY_PROVIDER_MODE=mock uvicorn app.main:app --port 3000   # mock: no keys, no real money
 python3 scripts/demo_accounts.py --url http://localhost:3000 --admin-token dev-admin-token
 # live placeholders to replace: --pos-device-id <Razorpay POS device> --stripe-location-id tml_...
@@ -231,9 +251,9 @@ Live mode is a server setting, not an app build: with `TAPPAY_PROVIDER_MODE=live
 
 **2. Stripe** (merchants in Stripe-supported countries only; India is not one — see the Razorpay path): create a Terminal location in the Stripe Dashboard and put its `tml_...` id on the merchant (`terminal_location_id` at creation, or `--stripe-location-id` in `demo_accounts.py`). Add a webhook endpoint `https://<API>/v1/providers/stripe/webhook` subscribed to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`, `refund.created`, `refund.updated`, `refund.failed`. Ship a dev build (not Expo Go) on an eligible phone (Android 13+ NFC / iPhone XS+); for iPhone, Apple must first approve the Tap to Pay entitlement for this bundle id (see above). Verify credentials with `STRIPE_SECRET_KEY=sk_test_... python3 backend/scripts/stripe_smoke.py`, tap with test keys (the simulated reader needs no physical card), then swap in `sk_live_...`.
 
-**3. Razorpay** (India): `rzp_live_...` keys plus `TAPPAY_RAZORPAY_WEBHOOK_SECRET`; for card tap also a POS account/device with its `device_id` (per shop, or `TAPPAY_RAZORPAY_POS_DEVICE_ID` as fallback) and `TAPPAY_RAZORPAY_POS_ENABLED=true` — ask Razorpay POS support to turn test mode off on the device when you go live. Webhook `https://<API>/v1/providers/razorpay/webhook` subscribed to `payment.authorized`, `payment.captured`, `qr_code.credited`, `refund.processed`, `refund.failed`. Verify with `backend/scripts/razorpay_smoke.py` (UPI QR) and `backend/scripts/razorpay_pos_smoke.py` (POS tap on the device it pushes to) using test keys, plus one test-mode POS tap through the app before live keys. **A UPI QR made with test keys cannot be paid**: Razorpay says only live-mode QR codes can be scanned ([FAQ](https://razorpay.com/docs/payments/qr-codes/faqs)), and UPI QR through the API is a feature you ask Razorpay support to switch on ([docs](https://razorpay.com/docs/api/qr-codes/create)). So test keys prove that QR codes can be created and closed, and the first full check is a real ₹1 payment with live keys: charge ₹1, pay it from your own UPI app, open the receipt, refund it in the app, and confirm both in the Razorpay dashboard. If the webhook cannot reach your server yet (e.g. laptop testing), the app still completes: polling a POS payment reconciles it from Razorpay's order status. `TAPPAY_RAZORPAY_ROUTE=true` additionally settles each shop through its linked account (see below); without it, Razorpay settles the POS/UPI account directly.
+**3. Razorpay** (India): `rzp_live_...` keys plus `TAPPAY_RAZORPAY_WEBHOOK_SECRET`; for card tap also a POS account/device with its `device_id` (per shop, or `TAPPAY_RAZORPAY_POS_DEVICE_ID` as fallback) and `TAPPAY_RAZORPAY_POS_ENABLED=true` — ask Razorpay POS support to turn test mode off on the device when you go live. Webhook `https://<API>/v1/providers/razorpay/webhook` subscribed to `payment.authorized`, `payment.captured`, `qr_code.credited`, `refund.processed`, `refund.failed`, and `payment.dispute.created`, `payment.dispute.won`, `payment.dispute.lost`, `payment.dispute.closed` so a questioned payment is flagged. Verify with `backend/scripts/razorpay_smoke.py` (UPI QR) and `backend/scripts/razorpay_pos_smoke.py` (POS tap on the device it pushes to) using test keys, plus one test-mode POS tap through the app before live keys. **A UPI QR made with test keys cannot be paid**: Razorpay says only live-mode QR codes can be scanned ([FAQ](https://razorpay.com/docs/payments/qr-codes/faqs)), and UPI QR through the API is a feature you ask Razorpay support to switch on ([docs](https://razorpay.com/docs/api/qr-codes/create)). So test keys prove that QR codes can be created and closed, and the first full check is a real ₹1 payment with live keys: charge ₹1, pay it from your own UPI app, open the receipt, refund it in the app, and confirm both in the Razorpay dashboard. If the webhook cannot reach your server yet (e.g. laptop testing), the app still completes: polling a POS payment reconciles it from Razorpay's order status. `TAPPAY_RAZORPAY_ROUTE=true` additionally settles each shop through its linked account (see below); without it, Razorpay settles the POS/UPI account directly.
 
-**4. Shops:** each real shop must save payout details before its first charge (enforced in live mode too), and Stripe shops need their real `tml_...`. Roll out to one shop, take one small real tap, check the provider dashboard and the receipt, then open it up. Rollback is `TAPPAY_PROVIDER_MODE=mock` — in-flight provider webhooks are still processed, because they are verified per provider, not by mode. Still to add: database backups.
+**4. Shops:** each real shop must save payout details before its first charge (enforced in live mode too), and Stripe shops need their real `tml_...`. Roll out to one shop, take one small real tap, check the provider dashboard and the receipt, then open it up. Rollback is `TAPPAY_PROVIDER_MODE=mock` — in-flight provider webhooks are still processed, because they are verified per provider, not by mode. Set up and prove database backups first (`web/docs/backups.md`).
 
 ## Settling shops with Razorpay Route
 

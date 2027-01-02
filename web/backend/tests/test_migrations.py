@@ -65,7 +65,8 @@ def test_running_again_changes_nothing(eng):
 
 
 def test_database_made_by_an_older_version_is_adopted_with_its_data(eng):
-    Base.metadata.create_all(eng)  # as older versions did, with no alembic_version table
+    # As older versions did: the tables from before migrations existed, with no alembic_version table.
+    ScriptDirectory.from_config(Config(str(migrate.INI))).get_revision("0001").module.baseline.create_all(eng)
     with eng.begin() as c:
         c.execute(text("INSERT INTO tenants (id, name, type, created_at) VALUES ('ten_1', 'Old shop', 'merchant', CURRENT_TIMESTAMP)"))
         c.execute(text("DROP TABLE agent_cases"))                       # a table from a later release

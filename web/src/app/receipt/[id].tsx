@@ -2,7 +2,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, Platform, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Receipt } from '../../lib/api';
-import { formatMinor } from '../../lib/money';
+import { formatMinor, methodLabel } from '../../lib/money';
 import { useI18n } from '../../lib/i18n';
 import { useSession } from '../../lib/session';
 import { Button, colors } from '../../lib/ui';
@@ -47,7 +47,7 @@ export default function ReceiptScreen() {
       <View style={s.card}>
         <Text style={s.shop}>{r.merchant_name}</Text>
         <Text style={s.amount}>{amount}</Text>
-        <Text style={s.mute}>{r.method === 'card_tap' ? 'Card tap' : 'UPI'} · {new Date(r.paid_at).toLocaleString()}</Text>
+        <Text style={s.mute}>{methodLabel(r.method)} · {new Date(r.paid_at).toLocaleString()}</Text>
         <Text style={s.mute}>Receipt no. {r.receipt_no}</Text>
       </View>
       <Text style={s.label}>Customer&apos;s email or mobile number</Text>
