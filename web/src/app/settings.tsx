@@ -6,10 +6,12 @@ import type { Me } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { Button, RowLink, colors, form } from '../lib/ui';
+import { useOtaUpdates } from '../lib/updates';
 
 export default function Settings() {
   const { api, config, isOwner, signOut } = useSession();
   const { t, lang } = useI18n();
+  const updates = useOtaUpdates();
   const [me, setMe] = useState<Me | null>(null);
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
@@ -53,6 +55,29 @@ export default function Settings() {
         <RowLink title={t('salesByDay')} sub="The last 7 days" onPress={() => router.push('/daily')} />
         <RowLink title={t('referShop')} sub="Share your code with another owner" onPress={() => router.push('/refer')} />
         <RowLink title={t('help')} sub="Common questions" onPress={() => router.push('/help')} />
+        {updates.enabled ? (
+          <RowLink
+            title="App updates"
+            sub={
+              updates.phase === 'checking'
+                ? 'Checking…'
+                : updates.phase === 'available'
+                  ? 'Update available — tap to download latest.'
+                  : updates.phase === 'downloading'
+                    ? `Downloading… ${Math.round(updates.progress * 100)}%`
+                    : updates.phase === 'ready'
+                      ? 'Downloaded. Tap to restart & install.'
+                      : updates.phase === 'error'
+                        ? 'Update failed — tap to retry.'
+                        : 'Download latest fixes instantly.'
+            }
+            onPress={() => {
+              if (updates.phase === 'available' || updates.phase === 'error') void updates.downloadNow();
+              else if (updates.phase === 'ready') void updates.restartNow();
+              else if (updates.phase === 'idle') void updates.checkNow();
+            }}
+          />
+        ) : null}
         <RowLink title={t('terms')} onPress={() => router.push('/terms')} last />
       </View>
       {!isOwner && <Text style={[form.mute, { textAlign: 'center' }]}>This phone can take payments and see today. It cannot refund or change bank details.</Text>}
